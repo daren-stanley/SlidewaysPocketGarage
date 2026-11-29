@@ -1,0 +1,30 @@
+"""Copy car mesh data and specs from a local Slideways checkout into cars/<id>.json.
+Usage: python3 -I tools/sync_cars.py /path/to/Slideways [car_id ...]   (default: truena)"""
+import json, re, sys, os, subprocess
+src, ids = sys.argv[1], sys.argv[2:] or ['truena']
+models = open(os.path.join(src, 'src/game/01_car_models.js')).read()
+cars = open(os.path.join(src, 'src/game/cars.js')).read()
+CREDITS = {'truena': '"Toyota Corolla AE86 Trueno" by Lexyc16, CC BY 4.0, simplified for Slideways'}
+for cid in ids:
+    m = re.search(r"'%s':\s*\{.*?model:\s*'(\w+)'" % cid, cars, re.S)
+    mdl = m.group(1)
+    data = json.loads(re.search(r'const MODEL_%s = (\{.*?\});\n' % mdl.upper(), models).group(1))
+    spec = {}
+    block = cars[m.start():m.end() + 2000]
+    for k in ['name', 'wheelbase', 'length', 'width', 'height', 'wheelRadius', 'wheelWidth', 'spokes', 'paint', 'paint2', 'wheel', 'lip', 'popups']:
+        v = re.search(r"\b%s:\s*('[^']*'|0x[0-9a-fA-F]+|[\d.]+|true|false)" % k, block)
+        if v:
+            s = v.group(1)
+            spec[k] = s.strip("'") if s.startswith("'") else int(s, 16) if s.startswith('0x') else s == 'true' if s in ('true', 'false') else float(s)
+    ws = re.search(r"wheelSize:\s*(\d+)", block); rs = re.search(r"rimStyle:\s*'(\w+)'", block)
+    spec['wheelSize'] = int(ws.group(1)) if ws else 17
+    spec['rimStyle'] = rs.group(1) if rs else 'drift6'
+    # the garage wheel (tyre + rim + caliper + outline), built by Slideways' own wheel code
+    js = open(os.path.join(src, 'tools/wheels/wheels.js')).read() + '''
+const d = wheelData(%r, %r, %r, %d, 0, %d), b = (a) => a ? Buffer.from(a.buffer, a.byteOffset, a.byteLength).toString('base64') : null;
+const o = {}; for (const k of ['wheel', 'caliper', 'outline']) if (d[k]) o[k] = { pos: b(d[k].pos), col: b(d[k].col), idx: b(d[k].idx), i32: d[k].idx instanceof Uint32Array };
+process.stdout.write(JSON.stringify(o));''' % (spec['rimStyle'], spec['wheelRadius'], spec['wheelWidth'], spec['wheelSize'], spec['wheel'])
+    wheel = json.loads(subprocess.run(['node', '-e', js], capture_output=True, text=True, check=True).stdout)
+    out = {'id': cid, 'wheel': wheel, 'spec': spec, 'credit': CREDITS.get(cid, ''), 'model': data}
+    json.dump(out, open('cars/%s.json' % cid, 'w'), separators=(',', ':'))
+    print(cid, spec, os.path.getsize('cars/%s.json' % cid))
