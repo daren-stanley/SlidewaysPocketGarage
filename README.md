@@ -15,6 +15,9 @@ Mountain Pass as a model-railway-style board with the top 3 lap records driving 
 - **Wrist panel:** Rewind (plays backwards; press again to go forwards), Play/Pause, Speed (¼× to 4×), Size (Table 1:180 / Floor 1:80), Exit. The bar underneath is the **time slider**: point at it and hold the trigger to scrub. Coloured ticks mark each driver's lap time.
 - **Controllers:** thumbstick left/right scrubs, A/X play/pause, B/Y rewind.
 - A timing tower by the line shows the running order with live gaps. Name tags float over the cars; smoke comes off the tyres when they slide.
+- **Tyre marks** are laid exactly where the game lays them (rear wheels, all four on AWD cars) and build up as the replay plays; rewind or scrub back and they disappear again.
+- **Sound:** each car has the game's own engine and tyre synth (its engine note, gearbox and rev limit from its handling version, gearshift bangs), placed where the car is, so the car nearest your head is loudest. Plays while the replay runs forward; silent when paused, rewinding or scrubbing. The pill at the top of the wrist panel (or the Sound button) mutes it.
+- **Telemetry** under each name tag: a steering wheel that turns with the steer input, and GAS, BRK and HB that light when pressed. Tags of cars running close together stack instead of overlapping.
 - On a phone or PC: the same with a page slider and buttons, plus **Lines** to draw each driver's line.
 
 ## Baking a replay
@@ -24,6 +27,8 @@ The cars are posed from the game's own server kernel, so they drive exactly as t
     node tools/bake_replay.mjs /path/to/Slideways runs.json replays/touge.json
 
 `runs.json` holds `{ key, title, runs: [{ name, car, value, ctrl, params, paint? }] }`: the recordings (`runs.recording`, base64) and their `car_tunes` params from Supabase. Keep it out of the repo.
+
+Per car the bake keeps (at 30 Hz) the pose, speed, steer and a flags byte `fl` (1 throttle, 2 brake, 4 handbrake, 8 laying skid marks, 16 straight-line braking skid), the tyre-mark strips (`marks`: x, z, y, time every ~0.9 m) and the engine sound settings (`snd`).
 
 ## Car data
 Cars come from the Slideways game repo (`daren-stanley/Slideways`), copied by:
@@ -37,7 +42,6 @@ Sil-8T model: simplified from "Nissan Sil80 (NIGHTRIDE.pl)" by Kr8ndall, CC BY 4
 
 ## Status and to-do
 - v0.2 replay diorama: proof of concept passed on the Quest (29 Nov 2026). Table size 1:180 and the wrist panel are right as they are.
-- Next for the replay:
-  - Tyre marks on the road where the cars slide (built up as the replay plays, cleared on rewind).
-  - Car sounds (engine note per car, tyre squeal when sliding).
-  - Live telemetry icons above each car: steer, throttle, brake, handbrake (the bake must also save throttle/brake/handbrake inputs; it only keeps steer now).
+- v0.3 (29 Nov 2026): tyre marks, car sounds and telemetry icons. Re-baked Mountain Pass from the same three board runs (all three still match their board times).
+- `lib/sfx.js` is a copy of the game's `src/game/04_sound.js` (engine, gearbox, tyres, bang): re-copy it when the game's sound changes.
+- Next: connect to live data (time trial records, Daily Challenge, Pursuit).
