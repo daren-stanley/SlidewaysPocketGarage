@@ -39,6 +39,7 @@
     <button id="bSpeed">1×</button>
     <button id="bLines">Lines</button>
     <button id="bSnd">🔊 Sound</button>
+    <a href="replays.html">Replays</a>
     <a href="index.html">Garage</a>
   </div>
 </div>
@@ -50,7 +51,7 @@ import { XRHandModelFactory } from 'three/addons/webxr/XRHandModelFactory.js';
 import { loadCar, buildCar, toonMat } from './lib/car.js';
 import { makeSfx, gearTops, BANG_B64 } from './lib/sfx.js';
 
-const VERSION = 'v0.3';
+const VERSION = 'v0.4';
 const $ = (id) => document.getElementById(id);
 const SIZES = [{ k: 1 / 180, label: 'TABLE', name: 'Table 1:180' }, { k: 1 / 80, label: 'FLOOR', name: 'Floor 1:80' }];
 const SPEEDS = [0.25, 0.5, 1, 2, 4];
@@ -67,6 +68,7 @@ const scene = new THREE.Scene(), BG = new THREE.Color(0x1a1f2c); scene.backgroun
 const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.01, 100);
 const orbit = new OrbitControls(camera, renderer.domElement); orbit.enableDamping = true; orbit.maxPolarAngle = Math.PI * 0.48;
 scene.add(new THREE.HemisphereLight(0xeaf0ff, 0x3a3328, 1.8));
+const hemi = scene.children[scene.children.length - 1];
 const sun = new THREE.DirectionalLight(0xfff3dc, 2.0); sun.position.set(2, 5, 1.5); scene.add(sun);
 const room = new THREE.Group(); scene.add(room);   // preview/VR floor
 room.add(new THREE.GridHelper(20, 40, 0x3a4258, 0x262c3c));
@@ -74,8 +76,49 @@ const table = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.72, 1.2), new THREE.Me
 table.position.y = 0.36; table.visible = false; scene.add(table);
 
 /* ---------- data ---------- */
-const R = await (await fetch('replays/touge.json')).json();
+// ?track=touge (the offline demo in replays/), or ?track=..&key=..&measure=lap|drift&scope=board|daily[&day=YYYY-MM-DD][&night=1] for live runs
+const QS = new URLSearchParams(location.search), TRACK = QS.get('track') || 'touge', LIVE = QS.has('scope');
+const B = await (await fetch('tracks/' + TRACK + '.json')).json();
+let D;
+if (LIVE) {
+  setMsg('Fetching the runs…');
+  const { dioramaCall } = await import('./lib/online.js');
+  D = await dioramaCall({ scope: QS.get('scope'), key: QS.get('key'), measure: QS.get('measure') || 'lap', day: QS.get('day') || undefined });
+  if (!D || !D.ok || !D.runs || !D.runs.length) { setMsg(D && D.error === 'signed_out' ? 'Sign in first (Replays page).' : D && D.error === 'enter_first' ? "Drive today's Daily first: today's replays open once you've entered." : 'No runs to show (' + ((D && D.error) || 'no reply') + ').'); throw new Error('no runs'); }
+} else D = await (await fetch('replays/' + TRACK + '.json')).json();
+const NIGHT = /_night$/.test(D.key || '');
+const R = { title: (D.title || B.title) + (D.measure === 'drift' ? ' · drift' : ''), runs: D.runs, hz: 30, line: B.line, grid: B.grid, trees: B.trees, start: B.start, W: B.W, len: B.len };
 const HZ = R.hz;
+for (const r of R.runs) r.lapT = (r.lapMs != null ? r.lapMs : r.value) / 1000;
+const THEMES = {   // ground low/high, run-off, asphalt, pine dark/light, trunk, rock, tyre marks
+  hills: [0x4c7a38, 0x7a9550, 0xa9a26e, 0x3b3f47, 0x2f5a33, 0x386b3c, 0x5b4129, 0x8b8a84, 0x15161a],
+  lake: [0x4a7a3e, 0x6f9454, 0xa9a26e, 0x3b3f47, 0x2c5631, 0x356640, 0x5b4129, 0x8b8a84, 0x15161a],
+  snow: [0xdfe7ef, 0xf6f8fb, 0xc9d3de, 0x4a4f5a, 0x24473a, 0x2e5747, 0x4a3524, 0x9aa3ad, 0x5f7fa6],
+  quarry: [0x9c8466, 0xb9a283, 0xc4b08a, 0x45474d, 0x3d5a35, 0x4a6a40, 0x5b4129, 0xa59a8a, 0x1b1a18],
+  sakura: [0x5e8a45, 0x86a55e, 0xb3aa7c, 0x3b3f47, 0xe8a5bd, 0xf3c3d3, 0x5b4129, 0x8b8a84, 0x15161a],
+  city: [0x6d7078, 0x8a8d94, 0x9a9aa0, 0x34373e, 0x3d5a3a, 0x48693f, 0x4a3524, 0x8b8a84, 0x111216] };
+const TH = THEMES[B.theme] || THEMES.hills;
+// heights from the centreline at the car's distance along the lap; off the road (run-off, grass) from the ground grid
+const LS = B.line.map((p) => p[4]), CLOSED = Math.hypot(B.line[0][0] - B.line[B.line.length - 1][0], B.line[0][1] - B.line[B.line.length - 1][1]) < 12;
+function lineAt(s) {
+  if (CLOSED) s = ((s % B.len) + B.len) % B.len; else s = Math.max(0, Math.min(LS[LS.length - 1], s));
+  let lo = 0, hi = LS.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (LS[m] <= s) lo = m; else hi = m; }
+  if (s >= LS[hi]) lo = hi;
+  const j = lo + 1 < LS.length ? lo + 1 : (CLOSED ? 0 : lo), s1 = j === 0 ? B.len : LS[j], k = j === lo ? 0 : (s - LS[lo]) / ((s1 - LS[lo]) || 1), a = B.line[lo], b = B.line[j];
+  return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k, Math.max(a[5], a[6])];
+}
+function gridY(x, z) { const g = B.grid, fx = Math.max(0, Math.min(g.nx - 1.001, (x - g.x0) / g.cell)), fz = Math.max(0, Math.min(g.nz - 1.001, (z - g.z0) / g.cell)), i = Math.floor(fx), j = Math.floor(fz), a = fx - i, b = fz - j, y = g.y, n = g.nx;
+  return (y[j * n + i] * (1 - a) + y[j * n + i + 1] * a) * (1 - b) + (y[(j + 1) * n + i] * (1 - a) + y[(j + 1) * n + i + 1] * a) * b; }
+function yAt(x, z, s) { const c = lineAt(s); return Math.hypot(x - c[0], z - c[1]) <= c[3] + 0.5 ? c[2] : gridY(x, z); }
+for (const r of R.runs) {
+  r.y = r.x.map((x, i) => Math.round(yAt(x, r.z[i], r.s[i]) * 100) / 100);
+  for (const M of (r.marks || [])) { const p = M.p; for (let k = 0; k < p.length; k += 4) p[k + 2] = yAt(p[k], p[k + 1], p[k + 2]); }   // s -> height
+  // distance into the timed lap (negative before the line), for the running order
+  const i0 = Math.round(r.lapStart * HZ), L = B.len; let d = 0; r.d = new Array(r.s.length).fill(0);
+  const ds = (a, b) => { let v = b - a; if (CLOSED) { if (v > L / 2) v -= L; else if (v < -L / 2) v += L; } return v; };
+  for (let i = i0 + 1; i < r.s.length; i++) { d += ds(r.s[i - 1], r.s[i]); r.d[i] = d; }
+  d = 0; for (let i = i0 - 1; i >= 0; i--) { d -= ds(r.s[i], r.s[i + 1]); r.d[i] = d; }
+}
 const CARS = {}; for (const r of R.runs) if (!CARS[r.car]) CARS[r.car] = await loadCar(r.car);
 $('credit').textContent = 'Models: ' + Object.values(CARS).map((c) => c.credit).filter(Boolean).join(' · ');
 
@@ -83,18 +126,22 @@ $('credit').textContent = 'Models: ' + Object.values(CARS).map((c) => c.credit).
 const dio = new THREE.Group(); scene.add(dio);           // placed and scaled as a whole
 const world = new THREE.Group(); dio.add(world);          // game coordinates, shifted so the base sits at the origin
 const G = R.grid, W2 = R.W / 2;
+if (NIGHT) { scene.background = BG.set(0x0b0e18); hemi.intensity = 0.7; hemi.color.set(0x8ea0d8); sun.intensity = 0.5; sun.color.set(0x9fb2ff); }
 let yMin = 1e9, yMax = -1e9; for (const y of G.y) { yMin = Math.min(yMin, y); yMax = Math.max(yMax, y); }
 const cx = G.x0 + (G.nx - 1) * G.cell / 2, cz = G.z0 + (G.nz - 1) * G.cell / 2, BASE = yMin - 4;
 world.position.set(-cx, -BASE, -cz);
 const SX = (G.nx - 1) * G.cell, SZ = (G.nz - 1) * G.cell;
+// long stages are scaled down so the board still fits a table (about 1.3 m) or a room (about 4 m)
+{ const big = Math.max(SX, SZ), kT = Math.min(1 / 180, 1.3 / big), kF = Math.min(1 / 80, 4 / big);
+  SIZES[0].k = kT; SIZES[0].name = 'Table 1:' + Math.round(1 / kT); SIZES[1].k = kF; SIZES[1].name = 'Floor 1:' + Math.round(1 / kF); }
 { // terrain, coloured by distance from the road and by height
   const pos = new Float32Array(G.nx * G.nz * 3), col = new Float32Array(G.nx * G.nz * 3), idx = [];
-  const cAsph = new THREE.Color(0x3b3f47), cRun = new THREE.Color(0xa9a26e), cLo = new THREE.Color(0x4c7a38), cHi = new THREE.Color(0x7a9550), c = new THREE.Color();
+  const cAsph = new THREE.Color(TH[3]), cRun = new THREE.Color(TH[2]), cLo = new THREE.Color(TH[0]), cHi = new THREE.Color(TH[1]), c = new THREE.Color();
   const limNear = (k) => { const x = pos[k * 3], z = pos[k * 3 + 2]; let best = 1e9, lim = 3; for (let i = 0; i < R.line.length; i += 3) { const p = R.line[i], d = (p[0] - x) ** 2 + (p[1] - z) ** 2; if (d < best) { best = d; lim = p[3]; } } return lim; };
   for (let j = 0, k = 0; j < G.nz; j++) for (let i = 0; i < G.nx; i++, k++) {
     pos[k * 3] = G.x0 + i * G.cell; pos[k * 3 + 1] = G.y[k]; pos[k * 3 + 2] = G.z0 + j * G.cell;
     const d = G.d[k];
-    if (d < W2) c.copy(cAsph); else if (d < W2 + 9 && d < W2 + limNear(k)) c.copy(cRun);
+    if (d < 0) c.copy(cAsph); else if (d < 9 && d < limNear(k)) c.copy(cRun);   // d: metres outside the road edge
     else { c.copy(cLo).lerp(cHi, Math.max(0, Math.min(1, (G.y[k] - yMin) / (yMax - yMin + 1e-6)))); c.offsetHSL(0, 0, ((i * 7 + j * 13) % 5 - 2) * 0.008); }
     col.set([c.r, c.g, c.b], k * 3);
     if (i < G.nx - 1 && j < G.nz - 1) { const a = k, b = k + 1, e = k + G.nx, f = e + 1; idx.push(a, e, b, b, e, f); }
@@ -113,16 +160,17 @@ const SX = (G.nx - 1) * G.cell, SZ = (G.nz - 1) * G.cell;
   frame.position.set(cx, BASE - 1.5, cz); world.add(frame);
 }
 { // the road on top: asphalt ribbon, white edge lines, chequered start line
-  const L = R.line, n = L.length, road = [], lines = [], ri = [], li = [];
-  for (let i = 0; i < n; i++) {
-    const a = L[(i - 1 + n) % n], b = L[(i + 1) % n], p = L[i], tx = b[0] - a[0], tz = b[1] - a[1], tl = Math.hypot(tx, tz), nx = -tz / tl, nz = tx / tl, y = p[2] + 0.18;
-    road.push(p[0] + nx * W2, y, p[1] + nz * W2, p[0] - nx * W2, y, p[1] - nz * W2);
-    for (const s of [1, -1]) { const o1 = W2 - 0.5, o2 = W2 - 0.9; lines.push(p[0] + nx * o1 * s, y + 0.03, p[1] + nz * o1 * s, p[0] + nx * o2 * s, y + 0.03, p[1] + nz * o2 * s); }
+  const L = R.line, n = L.length, road = [], lines = [], ri = [], li = [], at = (i) => L[CLOSED ? (i + n) % n : Math.max(0, Math.min(n - 1, i))];
+  for (let i = 0; i < n; i++) {   // each point: x, z, y, run-off, s, half-width left, half-width right
+    const a = at(i - 1), b = at(i + 1), p = L[i], tx = b[0] - a[0], tz = b[1] - a[1], tl = Math.hypot(tx, tz) || 1, nx = -tz / tl, nz = tx / tl, y = p[2] + 0.18, hl = p[5] || W2, hr = p[6] || W2;
+    road.push(p[0] + nx * hl, y, p[1] + nz * hl, p[0] - nx * hr, y, p[1] - nz * hr);
+    for (const [s, h] of [[1, hl], [-1, hr]]) { const o1 = h - 0.5, o2 = h - 0.9; lines.push(p[0] + nx * o1 * s, y + 0.03, p[1] + nz * o1 * s, p[0] + nx * o2 * s, y + 0.03, p[1] + nz * o2 * s); }
+    if (!CLOSED && i === n - 1) continue;
     const a2 = i * 2, b2 = ((i + 1) % n) * 2; ri.push(a2, b2, a2 + 1, a2 + 1, b2, b2 + 1);
     const a4 = i * 4, b4 = ((i + 1) % n) * 4; li.push(a4, b4, a4 + 1, a4 + 1, b4, b4 + 1, a4 + 2, b4 + 2, a4 + 3, a4 + 3, b4 + 2, b4 + 3);
   }
   const mk = (p, ix, c) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setIndex(ix); g.computeVertexNormals(); return new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: c, side: THREE.DoubleSide })); };
-  world.add(mk(road, ri, 0x41454e), mk(lines, li, 0xe9e6dc));
+  world.add(mk(road, ri, TH[3] + 0x060606), mk(lines, li, 0xe9e6dc));
   const cv = document.createElement('canvas'); cv.width = 64; cv.height = 8; const g2 = cv.getContext('2d');
   for (let i = 0; i < 16; i++) for (let j = 0; j < 2; j++) { g2.fillStyle = (i + j) % 2 ? '#111' : '#f4f2ea'; g2.fillRect(i * 4, j * 4, 4, 4); }
   const tex = new THREE.CanvasTexture(cv); tex.magFilter = THREE.NearestFilter;
@@ -134,10 +182,10 @@ const SX = (G.nx - 1) * G.cell, SZ = (G.nz - 1) * G.cell;
 }
 { // pines and rocks
   const pines = R.trees.filter((t) => !t[4]), rocks = R.trees.filter((t) => t[4]);
-  const crown = new THREE.InstancedMesh(new THREE.ConeGeometry(2.6, 8, 7).translate(0, 6, 0), toonMat(0x2f5a33), pines.length);
-  const crown2 = new THREE.InstancedMesh(new THREE.ConeGeometry(2, 6, 7).translate(0, 9.5, 0), toonMat(0x386b3c), pines.length);
-  const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.35, 0.5, 3, 5).translate(0, 1.5, 0), toonMat(0x5b4129), pines.length);
-  const rock = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1.6, 0), toonMat(0x8b8a84), rocks.length);
+  const crown = new THREE.InstancedMesh(new THREE.ConeGeometry(2.6, 8, 7).translate(0, 6, 0), toonMat(TH[4]), pines.length);
+  const crown2 = new THREE.InstancedMesh(new THREE.ConeGeometry(2, 6, 7).translate(0, 9.5, 0), toonMat(TH[5]), pines.length);
+  const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.35, 0.5, 3, 5).translate(0, 1.5, 0), toonMat(TH[6]), pines.length);
+  const rock = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1.6, 0), toonMat(TH[7]), rocks.length);
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
   pines.forEach((t, i) => { s.setScalar(t[3]); q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), i); m.compose(p.set(t[0], t[2] - 0.3, t[1]), q, s); crown.setMatrixAt(i, m); crown2.setMatrixAt(i, m); trunk.setMatrixAt(i, m); });
   rocks.forEach((t, i) => { s.set(t[3], t[3] * 0.6, t[3]); q.setFromEuler(new THREE.Euler(i, i * 2, 0)); m.compose(p.set(t[0], t[2], t[1]), q, s); rock.setMatrixAt(i, m); });
@@ -179,6 +227,7 @@ const racers = R.runs.map((r, i) => {
   const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.BufferAttribute(lp, 3));
   const line = new THREE.Line(lg, new THREE.LineBasicMaterial({ color: new THREE.Color(TAGC[i]) })); line.visible = false; world.add(line);
   const P = { r, car, tag, tc, label: [String(i + 1), r.name], tkey: '', line, n, wr: CARS[r.car].spec.wheelRadius || 0.3, roll: 0, i };
+  if (NIGHT) { car.flares.forEach((f) => f.material.opacity = 0.9); car.glows.forEach((f) => f.material.opacity = 0.8); }
   drawTag(P, 0, 0); return P;
 });
 // inputs and skid flags per frame (older bakes have none: guess throttle from speed, skids from slip)
@@ -200,7 +249,7 @@ const markU = { uT: { value: -1e9 } };
     }
   }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('aT', new THREE.Float32BufferAttribute(tt, 1)); g.setIndex(ix);
-  const m = new THREE.MeshBasicMaterial({ color: 0x15161a, transparent: true, opacity: 0.62, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  const m = new THREE.MeshBasicMaterial({ color: TH[8], transparent: true, opacity: B.theme === 'snow' ? 0.8 : 0.62, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uT = markU.uT;
     sh.vertexShader = 'attribute float aT;\nvarying float vT;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vT = aT;');
@@ -258,7 +307,7 @@ let puffAt = 0;
 function puff(x, y, z) { const s = puffs[puffAt = (puffAt + 1) % puffs.length]; s.position.set(x, y + 0.4, z); s.life = 1; s.visible = true; }
 
 /* ---------- playback ---------- */
-const T0 = -Math.min(...R.runs.map((r) => r.lapStart)), T1 = Math.max(...R.runs.map((r) => r.value / 1000)) + 2.5;
+const T0 = -Math.min(...R.runs.map((r) => r.lapStart)), T1 = Math.max(...R.runs.map((r) => r.lapT)) + 2.5;
 const pb = { t: T0, rate: 1, dir: 1, playing: true, speedIdx: 2, lines: false, scrub: false };
 const sample = (a, f) => { const i = Math.floor(f), k = f - i; return a[i] + (a[Math.min(i + 1, a.length - 1)] - a[i]) * k; };
 function angLerp(a, b, k) { let d = b - a; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return a + d * k; }
@@ -300,12 +349,13 @@ function timeAt(r, d) {   // when run r reached distance d into its lap (s, lap 
   return (lo + (d - a[lo]) / ((a[hi] - a[lo]) || 1)) / HZ - r.lapStart;
 }
 function boardRows() {
-  const rows = racers.map((P) => { const lt = P.r.value / 1000, done = pb.t >= lt; return { P, done, lt, prog: done ? 1e6 - lt : P.prog }; });
+  const rows = racers.map((P) => { const lt = P.r.lapT, done = pb.t >= lt; return { P, done, lt, prog: done ? 1e6 - lt : P.prog }; });
   rows.sort((a, b) => b.prog - a.prog);
   const lead = rows[0];
   return rows.map((o, k) => {
     let tm;
-    if (o.done) tm = k && lead.done ? '+' + (o.lt - lead.lt).toFixed(2) : fmt(o.lt);
+    if (o.done && D.measure === 'drift') tm = o.P.r.value.toLocaleString('en-GB') + ' pts';
+    else if (o.done) tm = k && lead.done ? '+' + (o.lt - lead.lt).toFixed(2) : fmt(o.lt);
     else if (pb.t < 0) tm = 'to the line';
     else if (!k) tm = fmt(pb.t);
     else tm = '+' + Math.max(0, pb.t - (lead.done ? timeAt(lead.P.r, o.P.prog) : timeAt(lead.P.r, o.P.prog))).toFixed(2);
@@ -336,7 +386,7 @@ let panelHover = -1;
 function drawPanel() {
   const g = pc.getContext('2d'); g.clearRect(0, 0, PW, PH);
   g.fillStyle = 'rgba(16,19,28,.9)'; g.beginPath(); g.roundRect(0, 0, PW, PH, 24); g.fill();
-  g.fillStyle = '#e8402f'; g.font = 'italic 900 26px system-ui'; g.fillText('REPLAY · ' + R.title.split('·')[0].trim().toUpperCase(), 20, 38);
+  g.fillStyle = '#e8402f'; g.font = 'italic 900 26px system-ui'; g.fillText('REPLAY · ' + R.title.split('·')[0].trim().toUpperCase().slice(0, 22), 20, 38);
   g.fillStyle = '#f3f1ea'; g.font = '800 28px ui-monospace, monospace'; g.textAlign = 'right'; g.fillText(fmt(pb.t), PW - 20, 38); g.textAlign = 'center';
   g.fillStyle = panelHover === 7 ? '#e8402f' : AU.on ? '#2b3142' : '#4a2228'; g.beginPath(); g.roundRect(SND_X, 10, SND_W, 38, 19); g.fill();
   g.fillStyle = '#f3f1ea'; g.font = '800 19px system-ui'; g.fillText(AU.on ? '🔊 SOUND' : '🔇 MUTED', SND_X + SND_W / 2, 36);
@@ -349,7 +399,7 @@ function drawPanel() {
   g.fillStyle = panelHover === 9 ? '#3a4058' : '#2b3142'; g.beginPath(); g.roundRect(SL.x, SL.y, SL.w, SL.h, 22); g.fill();
   const fx = (t) => SL.x + 22 + (SL.w - 44) * (t - T0) / (T1 - T0);
   g.fillStyle = '#f3f1ea'; g.globalAlpha = .4; g.fillRect(fx(0) - 1, SL.y + 6, 2, SL.h - 12); g.globalAlpha = 1;
-  racers.forEach((P) => { g.fillStyle = TAGC[P.i]; g.fillRect(fx(P.r.value / 1000) - 2, SL.y + 6, 4, SL.h - 12); });
+  racers.forEach((P) => { g.fillStyle = TAGC[P.i]; g.fillRect(fx(P.r.lapT) - 2, SL.y + 6, 4, SL.h - 12); });
   g.fillStyle = '#e8402f'; g.beginPath(); g.arc(fx(pb.t), SL.y + SL.h / 2, 17, 0, 7); g.fill();
   g.fillStyle = '#f3f1ea'; g.globalAlpha = .7; g.font = '600 17px system-ui'; g.fillText('Point and hold the trigger on the bar to scrub · thumbstick scrubs too', PW / 2, 190); g.globalAlpha = 1; g.textAlign = 'left';
   ptex.needsUpdate = true;

@@ -1,0 +1,92 @@
+[
+ {
+  "track": "touge",
+  "key": "touge",
+  "title": "Mountain Pass",
+  "night": true
+ },
+ {
+  "track": "forest",
+  "key": "forest",
+  "title": "Green Forest",
+  "night": true
+ },
+ {
+  "track": "akiba",
+  "key": "akiba",
+  "title": "Akihabara",
+  "night": false
+ },
+ {
+  "track": "cr_up",
+  "key": "cr2_up",
+  "title": "Český Ráj uphill",
+  "night": true
+ },
+ {
+  "track": "cr_down",
+  "key": "cr2_down",
+  "title": "Český Ráj downhill",
+  "night": true
+ },
+ {
+  "track": "hr_up",
+  "key": "hr_up",
+  "title": "Haruna uphill",
+  "night": true
+ },
+ {
+  "track": "hr_down",
+  "key": "hr_down",
+  "title": "Haruna downhill",
+  "night": true
+ },
+ {
+  "track": "ridge",
+  "key": "ridge",
+  "title": "The Ridge",
+  "night": true
+ },
+ {
+  "track": "pigeon",
+  "key": "pigeon",
+  "title": "Pigeon Corner",
+  "night": true
+ },
+ {
+  "track": "oni",
+  "key": "oni",
+  "title": "Gravel Trap",
+  "night": true
+ },
+ {
+  "track": "midlake",
+  "key": "midlake",
+  "title": "Midlake",
+  "night": true
+ },
+ {
+  "track": "pandora",
+  "key": "pandora",
+  "title": "Lap-Land",
+  "night": true
+ },
+ {
+  "track": "cg2_up",
+  "key": "cg2_up",
+  "title": "Cheese Valley uphill",
+  "night": true
+ },
+ {
+  "track": "cg2_down",
+  "key": "cg2_down",
+  "title": "Cheese Valley downhill",
+  "night": true
+ },
+ {
+  "track": "sakura06",
+  "key": "sakura06",
+  "title": "Sakura Loop",
+  "night": true
+ }
+]

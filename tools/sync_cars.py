@@ -6,7 +6,16 @@ models = ''.join(open(os.path.join(src, 'src/game', f)).read() for f in sorted(o
 cars = open(os.path.join(src, 'src/game/cars.js')).read()
 CREDITS = {'truena': '"Toyota Corolla AE86 Trueno" by Lexyc16, CC BY 4.0, simplified for Slideways',
            'ar32': '"Low poly Nissan Skyline GT-R VIII (R32)" by W1ZZERZ, CC BY 4.0, simplified for Slideways',
-           '51l80': '"Nissan Sil80 (NIGHTRIDE.pl)" by Kr8ndall, CC BY 4.0, simplified for Slideways'}
+           '51l80': '"Nissan Sil80 (NIGHTRIDE.pl)" by Kr8ndall, CC BY 4.0, simplified for Slideways',
+           'x7': '"Mazda RX7 Stylised" by SheldonJ99, CC BY 4.0, adapted for Slideways',
+           'x5': '"TOON Japan : Mazda MX5 Miata" by LePoint_BAT, CC BY 4.0, simplified for Slideways',
+           'bunny': '"Subaru-BRZ" by Sxi.Sai, CC BY 4.0, simplified for Slideways',
+           'escort': '"1973 Ford Escort RS1600" by supercarmodels, CC BY 4.0, simplified for Slideways',
+           'evo6': '"Mitsubishi Lancer Evolution 6 (www.vecarz.com)" by vecarz, CC BY 4.0, simplified for Slideways',
+           'm140': '"2018 BMW M140i" by Ddiaz Design, CC BY 4.0, simplified for Slideways',
+           'c6': '"Corvette C6 zr1" by Black Snow, CC BY 4.0, simplified for Slideways'}
+# every car in the game (python3 -I tools/sync_cars.py /path/to/Slideways all)
+if ids == ['all']: ids = re.findall(r"^  '([a-z0-9_]+)':\s*\{", cars, re.M)
 for cid in ids:
     m = re.search(r"'%s':\s*\{" % cid, cars)
     end = re.search(r"\n  '[\w]+':\s*\{", cars[m.end():]); blk = cars[m.start():m.end() + (end.start() if end else 4000)]

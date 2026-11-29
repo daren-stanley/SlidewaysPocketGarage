@@ -8,40 +8,43 @@ A Slideways spin-off for Meta Quest (WebXR, runs in the Quest browser).
 - **Controller buttons:** A/X switches size, B/Y toggles lights.
 - On a phone or PC it opens as a simple 3D preview.
 
-## Replay diorama (`replay.html`)
-Mountain Pass as a model-railway-style board with the top 3 lap records driving round it, re-driven from their real recordings.
+## Replays (`replays.html`) and the replay diorama (`replay.html`)
+Real Slideways runs on a model-railway-style board, re-driven from their recordings, so the cars move exactly as they did in the game.
 
-- **Placing:** it starts at table size (1:180) floating in front of you. Point at a table or the floor and press to put it down. Grip (or pinch) the base to move it; turn your wrist to turn it.
-- **Wrist panel:** Rewind (plays backwards; press again to go forwards), Play/Pause, Speed (¼× to 4×), Size (Table 1:180 / Floor 1:80), Exit. The bar underneath is the **time slider**: point at it and hold the trigger to scrub. Coloured ticks mark each driver's lap time.
+- **Replays page:** sign in with your Slideways account (same email and password as the game; read only). **Time Trial**: every track, lap or drift, day or night (☾): the top 3 drivers on the all-time board plus your own best. **Daily**: the last 8 Daily Challenges; today's opens once you've driven it (same rule as the game). **Pursuit**: coming next. The offline demo (Mountain Pass) needs no sign-in.
+- **Placing:** it starts at table size floating in front of you. Point at a table or the floor and press to put it down. Grip (or pinch) the base to move it; turn your wrist to turn it. Long stages are scaled down so they still fit (table about 1.3 m, floor about 4 m).
+- **Wrist panel:** Rewind (plays backwards; press again to go forwards), Play/Pause, Speed (¼× to 4×), Size (Table / Floor), Exit, and Sound at the top. The bar underneath is the **time slider**: point at it and hold the trigger to scrub. Coloured ticks mark each driver's lap time.
 - **Controllers:** thumbstick left/right scrubs, A/X play/pause, B/Y rewind.
-- A timing tower by the line shows the running order with live gaps. Name tags float over the cars; smoke comes off the tyres when they slide.
+- A timing tower by the line shows the running order with live gaps (drift boards show the score at the finish). Name tags float over the cars; smoke comes off the tyres when they slide. Night boards are dark with the car lights on; Lap-Land is snow with icy-blue marks, Gravel Trap a quarry, Sakura Loop has blossom trees.
 - **Tyre marks** are laid exactly where the game lays them (rear wheels, all four on AWD cars) and build up as the replay plays; rewind or scrub back and they disappear again.
-- **Sound:** each car has the game's own engine and tyre synth (its engine note, gearbox and rev limit from its handling version, gearshift bangs), placed where the car is, so the car nearest your head is loudest. Plays while the replay runs forward; silent when paused, rewinding or scrubbing. The pill at the top of the wrist panel (or the Sound button) mutes it.
-- **Telemetry** under each name tag: a steering wheel that turns with the steer input, and GAS, BRK and HB that light when pressed. Tags of cars running close together stack instead of overlapping.
+- **Sound:** each car has the game's own engine and tyre synth (its engine note, gearbox and rev limit from its handling version, gearshift bangs), placed where the car is. Plays while the replay runs forward; silent when paused, rewinding or scrubbing.
+- **Telemetry** under each name tag: a steering wheel that turns with the steer input, and GAS, BRK and HB that light when pressed. Tags stack on screen instead of overlapping.
 - On a phone or PC: the same with a page slider and buttons, plus **Lines** to draw each driver's line.
 
-## Baking a replay
-The cars are posed from the game's own server kernel, so they drive exactly as the runs did (each run's lap time is checked against the board while baking):
+## Where the data comes from
+- **Tracks** (`tracks/<track>.json`, `tracks/index.json`): ground, road with its real width each side, run-off, scenery spots and the centreline with distance along the lap, baked from the game's test harness:
 
-    python3 -I tools/server/build_kernel.py        # in the Slideways repo, once
-    node tools/bake_replay.mjs /path/to/Slideways runs.json replays/touge.json
+      python3 -I tests/mkrun.py                                   # in the Slideways repo
+      node tools/bake_track.mjs /path/to/Slideways [track ...]    # here; re-run when a track changes or a new one is released
 
-`runs.json` holds `{ key, title, runs: [{ name, car, value, ctrl, params, paint? }] }`: the recordings (`runs.recording`, base64) and their `car_tunes` params from Supabase. Keep it out of the repo.
-
-Per car the bake keeps (at 30 Hz) the pose, speed, steer and a flags byte `fl` (1 throttle, 2 brake, 4 handbrake, 8 laying skid marks, 16 straight-line braking skid), the tyre-mark strips (`marks`: x, z, y, time every ~0.9 m) and the engine sound settings (`snd`).
+- **Runs (live):** the game's `diorama` Edge Function (Slideways repo, `supabase/functions/diorama`) re-drives each run with the server kernel (`dioramaOf` in `_shared/check.js`) and caches it per run. The page works out heights from each frame's distance along the lap.
+- **Runs (offline demo):** `node tools/bake_runs.mjs /path/to/Slideways runs.json replays/touge.json` (same re-drive; build the kernel first with `python3 -I tools/server/build_kernel.py` in the game repo). `runs.json` holds the recordings and `car_tunes` params; keep it out of the repo.
 
 ## Car data
 Cars come from the Slideways game repo (`daren-stanley/Slideways`), copied by:
 
-    python3 -I tools/sync_cars.py /path/to/Slideways truena ar32 51l80
+    python3 -I tools/sync_cars.py /path/to/Slideways all          # every car in the game (or name some)
 
 ## Credits
 Hachi-Raku model: simplified from "Toyota Corolla AE86 Trueno" by Lexyc16, CC BY 4.0.
 AR32-GTR model: simplified from "Low poly Nissan Skyline GT-R VIII (R32)" by W1ZZERZ, CC BY 4.0.
 Sil-8T model: simplified from "Nissan Sil80 (NIGHTRIDE.pl)" by Kr8ndall, CC BY 4.0.
+Dazzaspeed X7: "Mazda RX7 Stylised" by SheldonJ99 · X5: "TOON Japan : Mazda MX5 Miata" by LePoint_BAT · Breezy Bunny: "Subaru-BRZ" by Sxi.Sai · Fjord Chaperon: "1973 Ford Escort RS1600" by supercarmodels · Mitsibashi Prancer: "Mitsubishi Lancer Evolution 6 (www.vecarz.com)" by vecarz · Bavarian EM140: "2018 BMW M140i" by Ddiaz Design · Chevrolay Curvette: "Corvette C6 zr1" by Black Snow. All CC BY 4.0, simplified for Slideways.
+Gearshift bang: "Hit someting" by freesound_community (Pixabay), Pixabay Content License.
 
 ## Status and to-do
 - v0.2 replay diorama: proof of concept passed on the Quest (29 Nov 2026). Table size 1:180 and the wrist panel are right as they are.
-- v0.3 (29 Nov 2026): tyre marks, car sounds and telemetry icons. Re-baked Mountain Pass from the same three board runs (all three still match their board times).
-- `lib/sfx.js` is a copy of the game's `src/game/04_sound.js` (engine, gearbox, tyres, bang): re-copy it when the game's sound changes.
-- Next: connect to live data (time trial records, Daily Challenge, Pursuit).
+- v0.3 (29 Nov 2026): tyre marks, car sounds and telemetry icons.
+- v0.4 (29 Nov 2026): live data. Replays page with sign-in, Time Trial boards and Daily Challenges from the game's `diorama` function (game v8.42); every track baked, every car synced, themes and night boards, long stages scaled to fit.
+- `lib/sfx.js` is a copy of the game's `src/game/04_sound.js`: re-copy it when the game's sound changes.
+- Next: Pursuit replays (target and chaser from their own start points, catch marked on the slider); the Practice oval (no centreline spline in the game, needs its own base); per-track scenery (Akihabara city blocks, Lap-Land cabins); choosing a replay from inside the headset.

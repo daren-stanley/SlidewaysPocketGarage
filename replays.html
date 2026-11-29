@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Slideways Pocket Garage · Replays</title>
+<style>
+  html, body { margin: 0; background: #10131c; color: #f3f1ea; font-family: system-ui, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 18px 16px 40px; }
+  h1 { margin: 0 0 4px; font: italic 900 28px/1 system-ui, sans-serif; } h1 span { color: #e8402f; }
+  .sub { opacity: .7; font-size: 14px; margin: 0 0 16px; }
+  .card { background: #1a1f2c; border-radius: 14px; padding: 14px; margin-bottom: 14px; }
+  input { font: 16px system-ui; padding: 12px; border-radius: 10px; border: 0; background: #262b3a; color: #f3f1ea; width: 100%; box-sizing: border-box; margin-bottom: 8px; }
+  button, a.b { font: 700 16px system-ui; padding: 12px 16px; border-radius: 10px; border: 0; background: #262b3a; color: #f3f1ea; text-decoration: none; display: inline-block; cursor: pointer; }
+  .red { background: #e8402f !important; }
+  .tabs { display: flex; gap: 8px; margin-bottom: 12px; } .tabs button.on { background: #e8402f; }
+  .row { display: flex; align-items: center; gap: 8px; padding: 10px 0; border-top: 1px solid #262b3a; flex-wrap: wrap; }
+  .row:first-child { border-top: 0; }
+  .row .t { flex: 1 1 180px; font-weight: 800; font-size: 17px; } .row .t small { display: block; font-weight: 500; opacity: .65; font-size: 13px; }
+  .row a.b { padding: 10px 14px; font-size: 15px; }
+  .lock { opacity: .55; font-size: 14px; }
+  #msg { min-height: 20px; font-size: 14px; color: #f4a53a; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>REPLAY <span>DIORAMAS</span></h1>
+  <p class="sub">Real Slideways runs on a tabletop track. Pick one here, then press Enter MR on the Quest.</p>
+  <div class="card" id="signin" hidden>
+    <b>Sign in with your Slideways account</b>
+    <p class="sub" style="margin:6px 0 10px">The same email and password as the game. Read only: nothing here changes your game.</p>
+    <input id="em" type="email" placeholder="Email" autocomplete="username">
+    <input id="pw" type="password" placeholder="Password" autocomplete="current-password">
+    <button id="bIn" class="red">Sign in</button>
+  </div>
+  <div class="card" id="who" hidden><span id="whoT"></span> <button id="bOut" style="float:right;padding:6px 12px;font-size:14px">Sign out</button></div>
+  <div id="msg"></div>
+  <div class="tabs"><button id="tTT" class="on">Time Trial</button><button id="tDC">Daily</button><button id="tPU">Pursuit</button></div>
+  <div class="card" id="pTT"></div>
+  <div class="card" id="pDC" hidden></div>
+  <div class="card" id="pPU" hidden><span class="lock">Pursuit replays are coming next: the target and the chaser on the same board, with the catch marked on the time slider.</span></div>
+  <div class="card"><div class="row"><div class="t">Offline demo<small>Mountain Pass · top 3 laps (no sign-in)</small></div><a class="b" href="replay.html?track=touge">Open</a></div>
+    <div class="row"><div class="t">Pocket Garage<small>Pick up the cars</small></div><a class="b" href="index.html">Garage</a></div></div>
+</main>
+<script type="module">
+import { signedIn, signIn, signOut, dioramaCall } from './lib/online.js';
+const $ = (id) => document.getElementById(id), msg = (t) => $('msg').textContent = t || '';
+const TRACKS = await (await fetch('tracks/index.json')).json();
+const trackOf = (key) => TRACKS.find((t) => t.key === key.replace(/_night$/, ''));
+const link = (q) => 'replay.html?' + new URLSearchParams(q).toString();
+const CARN = { '51l80': 'Sil-8T', truena: 'Hachi-Raku', x7: 'X7', x5: 'X5', ar32: 'AR32-GTR', bunny: 'Breezy Bunny', escort: 'Fjord Chaperon', evo6: 'Prancer', m140: 'EM140', c6: 'Curvette' };
+function render() {
+  const s = signedIn();
+  $('signin').hidden = !!s; $('who').hidden = !s; $('whoT').textContent = s ? 'Driving as ' + (s.name || s.email) : '';
+  // Time Trial: every track, lap or drift, day or night
+  $('pTT').innerHTML = TRACKS.map((t) => '<div class="row"><div class="t">' + t.title + '</div>' +
+    [['lap', 'Lap'], ['drift', 'Drift']].map(([m, l]) => '<a class="b" href="' + link({ track: t.track, key: t.key, measure: m, scope: 'board' }) + '">' + l + '</a>' +
+      (t.night ? '<a class="b" href="' + link({ track: t.track, key: t.key + '_night', measure: m, scope: 'board' }) + '">' + l + ' ☾</a>' : '')).join('') + '</div>').join('');
+  if (s) loadDailies(); else $('pDC').innerHTML = '<span class="lock">Sign in to see the Daily Challenges.</span>';
+}
+async function loadDailies() {
+  $('pDC').innerHTML = '<span class="lock">Loading…</span>';
+  const r = await dioramaCall({ action: 'dailies' });
+  if (!r.ok) { if (r.error === 'signed_out') { signOut(); render(); } $('pDC').innerHTML = '<span class="lock">Could not load the Dailies (' + (r.error || '?') + ').</span>'; return; }
+  $('pDC').innerHTML = r.dailies.map((d) => { const t = trackOf(d.key), name = (t ? t.title : d.key) + (/_night$/.test(d.key) ? ' ☾' : ''), today = d.day === r.today;
+    const what = (d.measure === 'drift' ? 'Drift' : 'Lap') + ' · ' + (CARN[d.car] || d.car) + (today ? ' · today' : '');
+    const go = !t ? '<span class="lock">track not in the Pocket Garage yet</span>' : today && !d.entered ? '<span class="lock">Drive it first: today opens once you have entered</span>'
+      : '<a class="b" href="' + link({ track: t.track, key: d.key, measure: d.measure, scope: 'daily', day: d.day }) + '">Watch</a>';
+    return '<div class="row"><div class="t">' + d.day + ' · ' + name + '<small>' + what + '</small></div>' + go + '</div>'; }).join('') || '<span class="lock">No Dailies yet.</span>';
+}
+$('bIn').onclick = async () => { msg('Signing in…'); try { await signIn($('em').value.trim(), $('pw').value); msg(''); render(); } catch (e) { msg(e.message); } };
+$('bOut').onclick = () => { signOut(); render(); };
+for (const [b, p] of [['tTT', 'pTT'], ['tDC', 'pDC'], ['tPU', 'pPU']]) $(b).onclick = () => { for (const [b2, p2] of [['tTT', 'pTT'], ['tDC', 'pDC'], ['tPU', 'pPU']]) { $(b2).classList.toggle('on', b2 === b); $(p2).hidden = p2 !== p; } };
+render();
+</script>
+</body>
+</html>
