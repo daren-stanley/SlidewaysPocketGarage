@@ -39,7 +39,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFactory.js';
 import { XRHandModelFactory } from 'three/addons/webxr/XRHandModelFactory.js';
 
-const VERSION = 'v0.1';
+const VERSION = 'v0.11';
 const TOY = 1 / 18;                       // classic diecast scale
 const PAINTS = [0xf3f1ea, 0xc8102e, 0x1f4fa8, 0x111318, 0xf2c200, 0x2e7d4f, 0xe86a1c, 0x8a8f98];
 const $ = (id) => document.getElementById(id);
@@ -191,7 +191,8 @@ const upright = (q) => { const e = new THREE.Euler().setFromQuaternion(q, 'YXZ')
 const yawOf = (q) => new THREE.Euler().setFromQuaternion(q, 'YXZ').y;
 
 /* ---------- wrist panel (XR) ---------- */
-const panel = { hint: '', hover: -1, labels: () => [st.mode === 'toy' ? 'LIFE SIZE' : 'TOY 1:18', st.lights ? 'LIGHTS OFF' : 'LIGHTS ON', 'PAINT'] };
+const panelIdx = (u) => Math.max(0, Math.min(3, Math.floor((u * 512 - 8) / 124)));
+const panel = { hint: '', hover: -1, labels: () => [st.mode === 'toy' ? 'LIFE SIZE' : 'TOY 1:18', st.lights ? 'LIGHTS OFF' : 'LIGHTS ON', 'PAINT', 'EXIT'] };
 const pc = document.createElement('canvas'); pc.width = 512; pc.height = 232;
 const ptex = new THREE.CanvasTexture(pc);
 const pmesh = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.2 * 232 / 512), new THREE.MeshBasicMaterial({ map: ptex, transparent: true, depthTest: false }));
@@ -203,16 +204,18 @@ function drawPanel() {
   g.fillStyle = '#f3f1ea'; g.globalAlpha = .7; g.font = '600 20px system-ui'; const words = panel.hint.split(' '), lines = ['']; for (const w of words) { const t = (lines[lines.length - 1] + ' ' + w).trim(); if (g.measureText(t).width > 476 && lines.length < 2) lines.push(w); else lines[lines.length - 1] = t; }
   lines.forEach((l, k) => g.fillText(l, 18, 184 + k * 26)); g.globalAlpha = 1;
   panel.labels().forEach((t, i) => {
-    const x = 14 + i * 164; g.fillStyle = panel.hover === i ? '#e8402f' : '#2b3142';
-    g.beginPath(); g.roundRect(x, 56, 154, 96, 14); g.fill();
-    g.fillStyle = '#f3f1ea'; g.font = '800 24px system-ui'; g.textAlign = 'center'; g.fillText(t, x + 77, 112); g.textAlign = 'left';
+    const x = 12 + i * 124; g.fillStyle = panel.hover === i ? '#e8402f' : i === 3 ? '#4a2228' : '#2b3142';
+    g.beginPath(); g.roundRect(x, 56, 116, 96, 14); g.fill();
+    g.fillStyle = '#f3f1ea'; g.font = '800 20px system-ui'; g.textAlign = 'center';
+    const [a, b] = t.split(' '); if (b) { g.fillText(a, x + 58, 98); g.fillText(b, x + 58, 124); } else g.fillText(a, x + 58, 112); g.textAlign = 'left';
   });
   ptex.needsUpdate = true;
 }
 function pressPanel(i) {
   if (i === 0) setMode(st.mode === 'toy' ? 'life' : 'toy');
   else if (i === 1) setLights(!st.lights);
-  else nextPaint();
+  else if (i === 2) nextPaint();
+  else { const s = renderer.xr.getSession(); if (s) s.end(); }
   drawPanel();
 }
 
@@ -293,7 +296,7 @@ function onPress(inp, squeeze) {
   if (squeeze) return;
   const rc = aim(inp);
   // 2. the wrist panel
-  if (pmesh.visible) { const h = rc.intersectObject(pmesh)[0]; if (h) return pressPanel(Math.max(0, Math.min(2, Math.floor(h.uv.x * 512 / 164)))); }
+  if (pmesh.visible) { const h = rc.intersectObject(pmesh)[0]; if (h) return pressPanel(panelIdx(h.uv.x)); }
   // 3. pointing at the car: tap it
   if (rc.intersectObjects(car.pickable, false)[0]) return bounce(1);
   // 4. pointing at a real surface (or the virtual floor): put the car there
@@ -390,7 +393,7 @@ renderer.setAnimationLoop((t, frame) => {
     }
     // hover highlight on the panel from the other hand
     let hv = -1;
-    for (const inp of inputs) { if (!inp.src || inp === L) continue; const h = aim(inp).intersectObject(pmesh)[0]; if (h) hv = Math.max(0, Math.min(2, Math.floor(h.uv.x * 512 / 164))); }
+    for (const inp of inputs) { if (!inp.src || inp === L) continue; const h = aim(inp).intersectObject(pmesh)[0]; if (h) hv = panelIdx(h.uv.x); }
     if (hv !== hoverPanel) { hoverPanel = panel.hover = hv; drawPanel(); }
   }
   // scale changes animate
