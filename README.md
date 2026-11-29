@@ -34,3 +34,10 @@ Cars come from the Slideways game repo (`daren-stanley/Slideways`), copied by:
 Hachi-Raku model: simplified from "Toyota Corolla AE86 Trueno" by Lexyc16, CC BY 4.0.
 AR32-GTR model: simplified from "Low poly Nissan Skyline GT-R VIII (R32)" by W1ZZERZ, CC BY 4.0.
 Sil-8T model: simplified from "Nissan Sil80 (NIGHTRIDE.pl)" by Kr8ndall, CC BY 4.0.
+
+## Status and to-do
+- v0.2 replay diorama: proof of concept passed on the Quest (29 Nov 2026). Table size 1:180 and the wrist panel are right as they are.
+- Next for the replay:
+  - Tyre marks on the road where the cars slide (built up as the replay plays, cleared on rewind).
+  - Car sounds (engine note per car, tyre squeal when sliding).
+  - Live telemetry icons above each car: steer, throttle, brake, handbrake (the bake must also save throttle/brake/handbrake inputs; it only keeps steer now).
