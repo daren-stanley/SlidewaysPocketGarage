@@ -2,12 +2,15 @@
 Usage: python3 -I tools/sync_cars.py /path/to/Slideways [car_id ...]   (default: truena)"""
 import json, re, sys, os, subprocess
 src, ids = sys.argv[1], sys.argv[2:] or ['truena']
-models = open(os.path.join(src, 'src/game/01_car_models.js')).read()
+models = ''.join(open(os.path.join(src, 'src/game', f)).read() for f in sorted(os.listdir(os.path.join(src, 'src/game'))) if f.startswith('01_car_models'))
 cars = open(os.path.join(src, 'src/game/cars.js')).read()
-CREDITS = {'truena': '"Toyota Corolla AE86 Trueno" by Lexyc16, CC BY 4.0, simplified for Slideways'}
+CREDITS = {'truena': '"Toyota Corolla AE86 Trueno" by Lexyc16, CC BY 4.0, simplified for Slideways',
+           'ar32': '"Low poly Nissan Skyline GT-R VIII (R32)" by W1ZZERZ, CC BY 4.0, simplified for Slideways',
+           '51l80': '"Nissan Sil80 (NIGHTRIDE.pl)" by Kr8ndall, CC BY 4.0, simplified for Slideways'}
 for cid in ids:
-    m = re.search(r"'%s':\s*\{.*?model:\s*'(\w+)'" % cid, cars, re.S)
-    mdl = m.group(1)
+    m = re.search(r"'%s':\s*\{" % cid, cars)
+    end = re.search(r"\n  '[\w]+':\s*\{", cars[m.end():]); blk = cars[m.start():m.end() + (end.start() if end else 4000)]
+    mdl = re.findall(r"\bmodel:\s*'(\w+)'", blk)[-1]   # the mesh key (the first model: is the display name)
     data = json.loads(re.search(r'const MODEL_%s = (\{.*?\});\n' % mdl.upper(), models).group(1))
     spec = {}
     block = cars[m.start():m.end() + 2000]

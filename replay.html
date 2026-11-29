@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Slideways Pocket Garage · Replay diorama</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #10131c; color: #f3f1ea; font-family: system-ui, sans-serif; overflow: hidden; }
+  canvas { display: block; touch-action: none; }
+  #hud { position: fixed; left: 0; right: 0; top: 0; padding: 12px 14px; pointer-events: none; display: flex; justify-content: space-between; gap: 10px; }
+  #hud h1 { margin: 0; font: italic 900 20px/1 system-ui, sans-serif; }
+  #hud h1 span { color: #e8402f; }
+  #hud p { margin: 6px 0 0; font-size: 12px; opacity: .75; }
+  #board { font: 600 12px/1.45 ui-monospace, monospace; background: rgba(16,19,28,.78); border-radius: 10px; padding: 6px 10px; white-space: pre; }
+  #ctl { position: fixed; left: 0; right: 0; bottom: 0; padding: 10px 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+  #row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+  #ctl button, #ctl a { font: 700 14px system-ui, sans-serif; padding: 10px 13px; border-radius: 10px; border: 0; background: #262b3a; color: #f3f1ea; text-decoration: none; }
+  #ctl button.on { background: #e8402f; }
+  #ctl .xr { background: #e8402f; }
+  #ctl [hidden] { display: none; }
+  #slide { display: flex; align-items: center; gap: 10px; font: 700 13px ui-monospace, monospace; }
+  #slide input { flex: 1; accent-color: #e8402f; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+               "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/" } }
+</script>
+</head>
+<body>
+<div id="hud"><div><h1>REPLAY <span>DIORAMA</span></h1><p id="msg">Loading…</p></div><div id="board"></div></div>
+<div id="ctl">
+  <div id="credit" style="font-size:10px;opacity:.45;text-align:center"></div>
+  <div id="slide"><span id="tNow">0.00</span><input id="tRange" type="range" min="0" max="1000" value="0" step="1"><span id="tEnd"></span></div>
+  <div id="row">
+    <button id="bMR" class="xr" hidden>Enter MR</button>
+    <button id="bVR" class="xr" hidden>Enter VR</button>
+    <button id="bRew">⏪ Rewind</button>
+    <button id="bPlay">❚❚ Pause</button>
+    <button id="bSpeed">1×</button>
+    <button id="bLines">Lines</button>
+    <a href="index.html">Garage</a>
+  </div>
+</div>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFactory.js';
+import { XRHandModelFactory } from 'three/addons/webxr/XRHandModelFactory.js';
+import { loadCar, buildCar, toonMat } from './lib/car.js';
+
+const VERSION = 'v0.2';
+const $ = (id) => document.getElementById(id);
+const SIZES = [{ k: 1 / 180, label: 'TABLE', name: 'Table 1:180' }, { k: 1 / 80, label: 'FLOOR', name: 'Floor 1:80' }];
+const SPEEDS = [0.25, 0.5, 1, 2, 4];
+const TAGC = ['#e8b923', '#c9ced6', '#d0843f', '#5fb0e8', '#8fd16a'];   // gold, silver, bronze, then others
+
+THREE.ColorManagement.enabled = false;
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+renderer.setPixelRatio(Math.min(2, devicePixelRatio));
+renderer.setSize(innerWidth, innerHeight);
+renderer.xr.enabled = true;
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene(), BG = new THREE.Color(0x1a1f2c); scene.background = BG;
+const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.01, 100);
+const orbit = new OrbitControls(camera, renderer.domElement); orbit.enableDamping = true; orbit.maxPolarAngle = Math.PI * 0.48;
+scene.add(new THREE.HemisphereLight(0xeaf0ff, 0x3a3328, 1.8));
+const sun = new THREE.DirectionalLight(0xfff3dc, 2.0); sun.position.set(2, 5, 1.5); scene.add(sun);
+const room = new THREE.Group(); scene.add(room);   // preview/VR floor
+room.add(new THREE.GridHelper(20, 40, 0x3a4258, 0x262c3c));
+const table = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.72, 1.2), new THREE.MeshLambertMaterial({ color: 0x3a3128 }));
+table.position.y = 0.36; table.visible = false; scene.add(table);
+
+/* ---------- data ---------- */
+const R = await (await fetch('replays/touge.json')).json();
+const HZ = R.hz;
+const CARS = {}; for (const r of R.runs) if (!CARS[r.car]) CARS[r.car] = await loadCar(r.car);
+$('credit').textContent = 'Models: ' + Object.values(CARS).map((c) => c.credit).filter(Boolean).join(' · ');
+
+/* ---------- the diorama (built in game metres, then scaled) ---------- */
+const dio = new THREE.Group(); scene.add(dio);           // placed and scaled as a whole
+const world = new THREE.Group(); dio.add(world);          // game coordinates, shifted so the base sits at the origin
+const G = R.grid, W2 = R.W / 2;
+let yMin = 1e9, yMax = -1e9; for (const y of G.y) { yMin = Math.min(yMin, y); yMax = Math.max(yMax, y); }
+const cx = G.x0 + (G.nx - 1) * G.cell / 2, cz = G.z0 + (G.nz - 1) * G.cell / 2, BASE = yMin - 4;
+world.position.set(-cx, -BASE, -cz);
+const SX = (G.nx - 1) * G.cell, SZ = (G.nz - 1) * G.cell;
+{ // terrain, coloured by distance from the road and by height
+  const pos = new Float32Array(G.nx * G.nz * 3), col = new Float32Array(G.nx * G.nz * 3), idx = [];
+  const cAsph = new THREE.Color(0x3b3f47), cRun = new THREE.Color(0xa9a26e), cLo = new THREE.Color(0x4c7a38), cHi = new THREE.Color(0x7a9550), c = new THREE.Color();
+  const limNear = (k) => { const x = pos[k * 3], z = pos[k * 3 + 2]; let best = 1e9, lim = 3; for (let i = 0; i < R.line.length; i += 3) { const p = R.line[i], d = (p[0] - x) ** 2 + (p[1] - z) ** 2; if (d < best) { best = d; lim = p[3]; } } return lim; };
+  for (let j = 0, k = 0; j < G.nz; j++) for (let i = 0; i < G.nx; i++, k++) {
+    pos[k * 3] = G.x0 + i * G.cell; pos[k * 3 + 1] = G.y[k]; pos[k * 3 + 2] = G.z0 + j * G.cell;
+    const d = G.d[k];
+    if (d < W2) c.copy(cAsph); else if (d < W2 + 9 && d < W2 + limNear(k)) c.copy(cRun);
+    else { c.copy(cLo).lerp(cHi, Math.max(0, Math.min(1, (G.y[k] - yMin) / (yMax - yMin + 1e-6)))); c.offsetHSL(0, 0, ((i * 7 + j * 13) % 5 - 2) * 0.008); }
+    col.set([c.r, c.g, c.b], k * 3);
+    if (i < G.nx - 1 && j < G.nz - 1) { const a = k, b = k + 1, e = k + G.nx, f = e + 1; idx.push(a, e, b, b, e, f); }
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.setIndex(idx); g.computeVertexNormals();
+  world.add(new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true })));
+  // the baseboard's sides: earth under the terrain edge, then a wooden frame
+  const side = (pts) => { const p = [], ix = []; pts.forEach(([x, z, y], n) => { p.push(x, y, z, x, BASE, z); if (n) { const a = (n - 1) * 2; ix.push(a, a + 1, a + 2, a + 2, a + 1, a + 3); } });
+    const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); sg.setIndex(ix); sg.computeVertexNormals(); return new THREE.Mesh(sg, new THREE.MeshLambertMaterial({ color: 0x5a4632, side: THREE.DoubleSide })); };
+  const at = (i, j) => [G.x0 + i * G.cell, G.z0 + j * G.cell, G.y[j * G.nx + i]];
+  const N = [], S = [], E = [], Wd = [];
+  for (let i = 0; i < G.nx; i++) { N.push(at(i, 0)); S.push(at(i, G.nz - 1)); }
+  for (let j = 0; j < G.nz; j++) { Wd.push(at(0, j)); E.push(at(G.nx - 1, j)); }
+  [N, S, E, Wd].forEach((p) => world.add(side(p)));
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(SX + 3, 3, SZ + 3), new THREE.MeshLambertMaterial({ color: 0x2a2018 }));
+  frame.position.set(cx, BASE - 1.5, cz); world.add(frame);
+}
+{ // the road on top: asphalt ribbon, white edge lines, chequered start line
+  const L = R.line, n = L.length, road = [], lines = [], ri = [], li = [];
+  for (let i = 0; i < n; i++) {
+    const a = L[(i - 1 + n) % n], b = L[(i + 1) % n], p = L[i], tx = b[0] - a[0], tz = b[1] - a[1], tl = Math.hypot(tx, tz), nx = -tz / tl, nz = tx / tl, y = p[2] + 0.18;
+    road.push(p[0] + nx * W2, y, p[1] + nz * W2, p[0] - nx * W2, y, p[1] - nz * W2);
+    for (const s of [1, -1]) { const o1 = W2 - 0.5, o2 = W2 - 0.9; lines.push(p[0] + nx * o1 * s, y + 0.03, p[1] + nz * o1 * s, p[0] + nx * o2 * s, y + 0.03, p[1] + nz * o2 * s); }
+    const a2 = i * 2, b2 = ((i + 1) % n) * 2; ri.push(a2, b2, a2 + 1, a2 + 1, b2, b2 + 1);
+    const a4 = i * 4, b4 = ((i + 1) % n) * 4; li.push(a4, b4, a4 + 1, a4 + 1, b4, b4 + 1, a4 + 2, b4 + 2, a4 + 3, a4 + 3, b4 + 2, b4 + 3);
+  }
+  const mk = (p, ix, c) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setIndex(ix); g.computeVertexNormals(); return new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: c, side: THREE.DoubleSide })); };
+  world.add(mk(road, ri, 0x41454e), mk(lines, li, 0xe9e6dc));
+  const cv = document.createElement('canvas'); cv.width = 64; cv.height = 8; const g2 = cv.getContext('2d');
+  for (let i = 0; i < 16; i++) for (let j = 0; j < 2; j++) { g2.fillStyle = (i + j) % 2 ? '#111' : '#f4f2ea'; g2.fillRect(i * 4, j * 4, 4, 4); }
+  const tex = new THREE.CanvasTexture(cv); tex.magFilter = THREE.NearestFilter;
+  const sl = new THREE.Mesh(new THREE.PlaneGeometry(2, R.W), new THREE.MeshBasicMaterial({ map: tex }));
+  tex.center.set(0.5, 0.5); tex.rotation = Math.PI / 2;
+  sl.rotation.set(-Math.PI / 2, 0, -R.start.th); { const r0 = R.runs[0], k = Math.round(r0.lapStart * R.hz);   // the timing line: where the fastest run's lap clock started
+    sl.position.set(r0.x[k], r0.y[k] + 0.24, r0.z[k]); sl.rotation.z = -r0.th[k]; R.line0 = { x: r0.x[k], z: r0.z[k], y: r0.y[k], th: r0.th[k] }; }
+  world.add(sl);
+}
+{ // pines and rocks
+  const pines = R.trees.filter((t) => !t[4]), rocks = R.trees.filter((t) => t[4]);
+  const crown = new THREE.InstancedMesh(new THREE.ConeGeometry(2.6, 8, 7).translate(0, 6, 0), toonMat(0x2f5a33), pines.length);
+  const crown2 = new THREE.InstancedMesh(new THREE.ConeGeometry(2, 6, 7).translate(0, 9.5, 0), toonMat(0x386b3c), pines.length);
+  const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.35, 0.5, 3, 5).translate(0, 1.5, 0), toonMat(0x5b4129), pines.length);
+  const rock = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1.6, 0), toonMat(0x8b8a84), rocks.length);
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
+  pines.forEach((t, i) => { s.setScalar(t[3]); q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), i); m.compose(p.set(t[0], t[2] - 0.3, t[1]), q, s); crown.setMatrixAt(i, m); crown2.setMatrixAt(i, m); trunk.setMatrixAt(i, m); });
+  rocks.forEach((t, i) => { s.set(t[3], t[3] * 0.6, t[3]); q.setFromEuler(new THREE.Euler(i, i * 2, 0)); m.compose(p.set(t[0], t[2], t[1]), q, s); rock.setMatrixAt(i, m); });
+  world.add(crown, crown2, trunk, rock);
+}
+
+/* ---------- cars, name tags, racing lines, smoke ---------- */
+function tagTex(text, col) {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 64; const g = c.getContext('2d');
+  g.fillStyle = 'rgba(16,19,28,.85)'; g.beginPath(); g.roundRect(2, 2, 252, 60, 30); g.fill();
+  g.fillStyle = col; g.beginPath(); g.arc(32, 32, 22, 0, 7); g.fill();
+  g.fillStyle = '#10131c'; g.font = '900 28px system-ui'; g.textAlign = 'center'; g.fillText(text[0], 32, 42);
+  g.fillStyle = '#f3f1ea'; g.textAlign = 'left'; g.font = '800 30px system-ui'; g.fillText(text[1], 64, 43);
+  return new THREE.CanvasTexture(c);
+}
+const racers = R.runs.map((r, i) => {
+  const car = buildCar(CARS[r.car], r.paint); world.add(car.root);
+  car.shadow.scale.set(0.9, 0.9, 1);
+  const tag = new THREE.Sprite(new THREE.SpriteMaterial({ map: tagTex([String(i + 1), r.name], TAGC[i]), depthTest: false, transparent: true }));
+  tag.renderOrder = 30; world.add(tag);
+  const n = r.x.length, lp = new Float32Array(n * 3);
+  for (let k = 0; k < n; k++) lp.set([r.x[k], r.y[k] + 0.3 + i * 0.05, r.z[k]], k * 3);
+  const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.BufferAttribute(lp, 3));
+  const line = new THREE.Line(lg, new THREE.LineBasicMaterial({ color: new THREE.Color(TAGC[i]) })); line.visible = false; world.add(line);
+  return { r, car, tag, line, n, wr: CARS[r.car].spec.wheelRadius || 0.3, roll: 0, i };
+});
+const SMOKE = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'), gr = g.createRadialGradient(32, 32, 2, 32, 32, 31);
+  gr.addColorStop(0, 'rgba(240,240,236,.9)'); gr.addColorStop(1, 'rgba(240,240,236,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })();
+const puffs = []; for (let i = 0; i < 90; i++) { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: SMOKE, transparent: true, depthWrite: false, opacity: 0 })); s.visible = false; s.life = 0; world.add(s); puffs.push(s); }
+let puffAt = 0;
+function puff(x, y, z) { const s = puffs[puffAt = (puffAt + 1) % puffs.length]; s.position.set(x, y + 0.4, z); s.life = 1; s.visible = true; }
+
+/* ---------- playback ---------- */
+const T0 = -Math.min(...R.runs.map((r) => r.lapStart)), T1 = Math.max(...R.runs.map((r) => r.value / 1000)) + 2.5;
+const pb = { t: T0, rate: 1, dir: 1, playing: true, speedIdx: 2, lines: false, scrub: false };
+const sample = (a, f) => { const i = Math.floor(f), k = f - i; return a[i] + (a[Math.min(i + 1, a.length - 1)] - a[i]) * k; };
+function angLerp(a, b, k) { let d = b - a; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return a + d * k; }
+const fmt = (s) => (s < 0 ? '-' : '') + Math.floor(Math.abs(s) / 60) + ':' + (Math.abs(s) % 60).toFixed(2).padStart(5, '0');
+function poseCars(dt) {
+  for (const P of racers) {
+    const r = P.r, f = Math.max(0, Math.min(P.n - 1.001, (pb.t + r.lapStart) * HZ)), i = Math.floor(f), k = f - i, j = Math.min(i + 1, P.n - 1);
+    const x = sample(r.x, f), z = sample(r.z, f), y = sample(r.y, f), th = angLerp(r.th[i], r.th[j], k), v = sample(r.v, f), sl = sample(r.sl, f), st = sample(r.st, f);
+    const C = P.car, a = Math.max(0, i - 3), b = Math.min(P.n - 1, i + 3);
+    C.root.position.set(x, y + 0.18, z);
+    const ds = Math.hypot(r.x[b] - r.x[a], r.z[b] - r.z[a]) || 1, back = Math.cos(Math.atan2(r.z[b] - r.z[a], r.x[b] - r.x[a]) - th) < 0 ? -1 : 1;
+    C.root.rotation.set(0, -th, Math.atan2((r.y[b] - r.y[a]) * back, ds));
+    // body roll from the lateral load (speed x yaw rate), front wheels like the game's own rig
+    let yr = r.th[j] - r.th[i]; if (yr > Math.PI) yr -= 2 * Math.PI; if (yr < -Math.PI) yr += 2 * Math.PI;
+    const aLat = v * yr * HZ, rt = Math.max(-0.22, Math.min(0.22, -0.0045 * aLat));
+    P.roll += (rt - P.roll) * Math.min(1, Math.abs(dt) * 10); C.body.rotation.x = P.roll;
+    const aim = Math.max(-0.6, Math.min(0.6, sl)), wIn = Math.min(1, Math.abs(st) * 4), sv = wIn * st * 0.5 + (1 - wIn) * aim;
+    C.fronts.forEach((w) => w.rotation.y = -sv);
+    C.spins.forEach((s) => s.rotation.z -= v / P.wr * dt);
+    P.tag.position.set(x, y + 0.18 + tagLift, z);
+    P.line.geometry.setDrawRange(0, Math.max(0, i + 1));
+    if (pb.playing && pb.dir > 0 && Math.abs(sl) > 0.3 && v > 4 && Math.random() < Math.min(1, dt * 30)) {
+      const cb = Math.cos(th), sb = Math.sin(th), back2 = -1.2, side = (Math.random() < 0.5 ? -1 : 1) * 0.75;
+      puff(x + cb * back2 - sb * side, y, z + sb * back2 + cb * side);
+    }
+    P.prog = r.d[i]; P.t = pb.t;
+  }
+  for (const s of puffs) if (s.visible) { s.life -= Math.abs(dt) * 0.9; if (s.life <= 0) { s.visible = false; continue; } const g = 1.2 + (1 - s.life) * 4; s.scale.set(g, g, 1); s.material.opacity = 0.55 * s.life; s.position.y += Math.abs(dt) * 0.6; }
+}
+// the timing board: running order by distance into the lap, finished times, gaps
+function timeAt(r, d) {   // when run r reached distance d into its lap (s, lap clock)
+  const a = r.d; let lo = 0, hi = a.length - 1; if (d <= a[0]) return -r.lapStart; if (d >= a[hi]) return hi / HZ - r.lapStart;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (a[m] < d) lo = m; else hi = m; }
+  return (lo + (d - a[lo]) / ((a[hi] - a[lo]) || 1)) / HZ - r.lapStart;
+}
+function boardRows() {
+  const rows = racers.map((P) => { const lt = P.r.value / 1000, done = pb.t >= lt; return { P, done, lt, prog: done ? 1e6 - lt : P.prog }; });
+  rows.sort((a, b) => b.prog - a.prog);
+  const lead = rows[0];
+  return rows.map((o, k) => {
+    let tm;
+    if (o.done) tm = k && lead.done ? '+' + (o.lt - lead.lt).toFixed(2) : fmt(o.lt);
+    else if (pb.t < 0) tm = 'to the line';
+    else if (!k) tm = fmt(pb.t);
+    else tm = '+' + Math.max(0, pb.t - (lead.done ? timeAt(lead.P.r, o.P.prog) : timeAt(lead.P.r, o.P.prog))).toFixed(2);
+    return [String(k + 1), o.P.r.name, tm, TAGC[o.P.i]];
+  });
+}
+
+/* ---------- placement and size ---------- */
+const place = { sizeIdx: 0, k: SIZES[0].k, kTo: SIZES[0].k };
+let tagLift = 9;
+function applyScale() {
+  dio.scale.setScalar(place.k);
+  const tw = 0.075 / place.k;   // name tags stay about 7.5 cm wide whatever the size
+  tagLift = Math.max(6, 0.04 / place.k);
+  racers.forEach((P) => P.tag.scale.set(tw, tw / 4, 1));
+}
+applyScale();
+
+/* ---------- wrist panel (XR): buttons, time readout and a draggable time slider ---------- */
+const PW = 640, PH = 300, pc = document.createElement('canvas'); pc.width = PW; pc.height = PH;
+const ptex = new THREE.CanvasTexture(pc);
+const pmesh = new THREE.Mesh(new THREE.PlaneGeometry(0.26, 0.26 * PH / PW), new THREE.MeshBasicMaterial({ map: ptex, transparent: true, depthTest: false }));
+pmesh.renderOrder = 50; pmesh.visible = false; scene.add(pmesh);
+const BTN = () => [pb.dir < 0 && pb.playing ? 'REWINDING' : '⏪ REWIND', pb.playing && pb.dir > 0 ? '❚❚ PAUSE' : '▶ PLAY', SPEEDS[pb.speedIdx] + '× SPEED', SIZES[place.sizeIdx].label + ' SIZE', 'EXIT'];
+const SL = { x: 24, y: 214, w: PW - 48, h: 44 };
+let panelHover = -1;
+function drawPanel() {
+  const g = pc.getContext('2d'); g.clearRect(0, 0, PW, PH);
+  g.fillStyle = 'rgba(16,19,28,.9)'; g.beginPath(); g.roundRect(0, 0, PW, PH, 24); g.fill();
+  g.fillStyle = '#e8402f'; g.font = 'italic 900 26px system-ui'; g.fillText('REPLAY · ' + R.title.split('·')[0].trim().toUpperCase(), 20, 38);
+  g.fillStyle = '#f3f1ea'; g.font = '800 28px ui-monospace, monospace'; g.textAlign = 'right'; g.fillText(fmt(pb.t), PW - 20, 38); g.textAlign = 'center';
+  BTN().forEach((t, i) => {
+    const w = 116, x = 12 + i * 124, act = (i === 0 && pb.dir < 0 && pb.playing) || (i === 1 && !pb.playing);
+    g.fillStyle = panelHover === i ? '#e8402f' : act ? '#7a2a22' : i === 4 ? '#4a2228' : '#2b3142'; g.beginPath(); g.roundRect(x, 58, w, 100, 14); g.fill();
+    g.fillStyle = '#f3f1ea'; g.font = '800 21px system-ui'; const [a, ...b] = t.split(' '); g.fillText(a, x + w / 2, 100); g.fillText(b.join(' '), x + w / 2, 128);
+  });
+  // slider: lap markers for each driver, then the handle
+  g.fillStyle = panelHover === 9 ? '#3a4058' : '#2b3142'; g.beginPath(); g.roundRect(SL.x, SL.y, SL.w, SL.h, 22); g.fill();
+  const fx = (t) => SL.x + 22 + (SL.w - 44) * (t - T0) / (T1 - T0);
+  g.fillStyle = '#f3f1ea'; g.globalAlpha = .4; g.fillRect(fx(0) - 1, SL.y + 6, 2, SL.h - 12); g.globalAlpha = 1;
+  racers.forEach((P) => { g.fillStyle = TAGC[P.i]; g.fillRect(fx(P.r.value / 1000) - 2, SL.y + 6, 4, SL.h - 12); });
+  g.fillStyle = '#e8402f'; g.beginPath(); g.arc(fx(pb.t), SL.y + SL.h / 2, 17, 0, 7); g.fill();
+  g.fillStyle = '#f3f1ea'; g.globalAlpha = .7; g.font = '600 17px system-ui'; g.fillText('Point and hold the trigger on the bar to scrub · thumbstick scrubs too', PW / 2, 190); g.globalAlpha = 1; g.textAlign = 'left';
+  ptex.needsUpdate = true;
+}
+function panelHit(uv) { const x = uv.x * PW, y = (1 - uv.y) * PH; if (y >= SL.y - 12 && y <= SL.y + SL.h + 12) return 9; if (y >= 58 && y <= 158) return Math.max(0, Math.min(4, Math.floor((x - 8) / 124))); return -1; }
+function sliderT(uv) { const x = uv.x * PW; return T0 + (T1 - T0) * Math.max(0, Math.min(1, (x - SL.x - 22) / (SL.w - 44))); }
+function pressBtn(i) {
+  if (i === 0) { if (pb.dir < 0 && pb.playing) { pb.dir = 1; } else { pb.dir = -1; pb.playing = true; } }
+  else if (i === 1) { if (pb.playing && pb.dir > 0) pb.playing = false; else { pb.playing = true; pb.dir = 1; if (pb.t >= T1 - 0.01) pb.t = T0; } }
+  else if (i === 2) pb.speedIdx = (pb.speedIdx + 1) % SPEEDS.length;
+  else if (i === 3) setSize((place.sizeIdx + 1) % SIZES.length);
+  else if (i === 4) { const s = renderer.xr.getSession(); if (s) s.end(); }
+  syncButtons(); drawPanel();
+}
+function setSize(n) {
+  place.sizeIdx = n; place.k = SIZES[n].k; applyScale();
+  if (st.xr) { dio.position.y = n === 1 ? 0 : st.surfaceY; }   // floor size sits on the floor; table size goes back on its surface
+  setMsg(SIZES[n].name + (n === 1 ? ': walk round it, kneel down for a close look.' : ': grab the base to move or turn it.'));
+}
+
+/* ---------- XR ---------- */
+const st = { xr: null, needsStart: false, surfaceY: 0.74, held: null, scrubbing: null };
+function setMsg(t) { $('msg').textContent = t; }
+const inputs = [], cmf = new XRControllerModelFactory(), hmf = new XRHandModelFactory();
+const reticleGeo = new THREE.RingGeometry(0.02, 0.028, 32).rotateX(-Math.PI / 2);
+for (let i = 0; i < 2; i++) {
+  const ray = renderer.xr.getController(i), grip = renderer.xr.getControllerGrip(i), hand = renderer.xr.getHand(i);
+  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -1)]), new THREE.LineBasicMaterial({ color: 0xf3f1ea, transparent: true, opacity: .55 }));
+  line.scale.z = 3; ray.add(line);
+  const cmodel = cmf.createControllerModel(grip); grip.add(cmodel);
+  const hmodel = hmf.createHandModel(hand, 'mesh'); hand.add(hmodel);
+  const reticle = new THREE.Mesh(reticleGeo, new THREE.MeshBasicMaterial({ color: 0xe8402f })); reticle.visible = false; reticle.matrixAutoUpdate = false;
+  scene.add(ray, grip, hand, reticle);
+  const inp = { i, ray, grip, hand, line, cmodel, hmodel, reticle, src: null, hts: null, hit: null, btn: [] };
+  inputs.push(inp);
+  ray.addEventListener('connected', (e) => { inp.src = e.data; requestHitTest(inp); });
+  ray.addEventListener('disconnected', () => { if (inp.hts) inp.hts.cancel(); inp.src = null; inp.hts = null; inp.hit = null; if (st.held === inp) st.held = null; if (st.scrubbing === inp) st.scrubbing = null; });
+  ray.addEventListener('selectstart', () => onPress(inp));
+  ray.addEventListener('selectend', () => { if (st.scrubbing === inp) { st.scrubbing = null; pb.scrub = false; } if (st.held === inp) st.held = null; });
+  ray.addEventListener('squeezestart', () => onPress(inp, true));
+  ray.addEventListener('squeezeend', () => { if (st.held === inp) st.held = null; });
+}
+async function requestHitTest(inp) { const s = renderer.xr.getSession(); if (!s || !inp.src || !s.requestHitTestSource) return; try { inp.hts = await s.requestHitTestSource({ space: inp.src.targetRaySpace }); } catch (e) { inp.hts = null; } }
+const isHand = (inp) => !!(inp.src && inp.src.hand);
+const tmpQ = new THREE.Quaternion(), raycaster = new THREE.Raycaster();
+function aim(inp) { inp.ray.updateMatrixWorld(); tmpQ.setFromRotationMatrix(inp.ray.matrixWorld); raycaster.ray.origin.setFromMatrixPosition(inp.ray.matrixWorld); raycaster.ray.direction.set(0, 0, -1).applyQuaternion(tmpQ); return raycaster; }
+function holdPoint(inp) {
+  if (isHand(inp)) { const j = inp.hand.joints, a = j['index-finger-tip'], b = j['thumb-tip']; if (!a || !b) return null; return a.getWorldPosition(new THREE.Vector3()).add(b.getWorldPosition(new THREE.Vector3())).multiplyScalar(0.5); }
+  return inp.grip.getWorldPosition(new THREE.Vector3());
+}
+const baseBox = () => { const b = new THREE.Box3(); const hx = SX * place.k / 2 + 0.06, hz = SZ * place.k / 2 + 0.06, h = (yMax - BASE + 12) * place.k;
+  const c = new THREE.Vector3(-hx, -0.05, -hz), d = new THREE.Vector3(hx, h, hz); b.set(c, d); return b; };
+function nearBase(p) { const l = dio.worldToLocal(p.clone()).multiplyScalar(place.k); return baseBox().containsPoint(l); }
+function onPress(inp, squeeze) {
+  const rc = aim(inp);
+  if (!squeeze && pmesh.visible) { const h = rc.intersectObject(pmesh)[0]; if (h) { const k = panelHit(h.uv); if (k === 9) { st.scrubbing = inp; pb.scrub = true; pb.t = sliderT(h.uv); } else if (k >= 0) pressBtn(k); return; } }
+  const p = holdPoint(inp);
+  if (p && nearBase(p)) { st.held = inp; inp.p0 = p.clone(); inp.d0 = dio.position.clone(); inp.yaw0 = dio.rotation.y; inp.a0 = handYaw(inp); return; }
+  if (squeeze) return;
+  let pt = inp.hit ? new THREE.Vector3().setFromMatrixPosition(inp.hit) : null;
+  if (!pt && (st.xr === 'vr' || !inp.hts)) { const t = rc.intersectObject(table)[0]; pt = t ? t.point : rc.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3()); }
+  if (!pt) return;
+  if (place.sizeIdx === 1) pt.y = 0; else st.surfaceY = pt.y;
+  dio.position.copy(pt); st.placed = true;
+  const { p: hp } = headPose(); dio.rotation.y = Math.atan2(hp.x - pt.x, hp.z - pt.z);   // long side towards you
+  setMsg('Placed. Grip the base to move or turn it.');
+}
+function handYaw(inp) { const q = isHand(inp) && inp.hand.joints['wrist'] ? inp.hand.joints['wrist'].getWorldQuaternion(new THREE.Quaternion()) : inp.grip.getWorldQuaternion(new THREE.Quaternion()); return new THREE.Euler().setFromQuaternion(q, 'YXZ').y; }
+function headPose() { const cam = renderer.xr.isPresenting ? renderer.xr.getCamera() : camera; const p = cam.getWorldPosition(new THREE.Vector3()), d = new THREE.Vector3(); cam.getWorldDirection(d); d.y = 0; if (d.lengthSq() < 1e-6) d.set(0, 0, -1); d.normalize(); return { p, d }; }
+async function startXR(kind) {
+  try {
+    const s = await navigator.xr.requestSession(kind === 'mr' ? 'immersive-ar' : 'immersive-vr', { requiredFeatures: ['local-floor'], optionalFeatures: ['hand-tracking', 'hit-test'] });
+    renderer.xr.setReferenceSpaceType('local-floor'); await renderer.xr.setSession(s);
+    st.xr = kind; st.needsStart = true; scene.background = kind === 'mr' ? null : BG; room.visible = kind === 'vr'; table.visible = kind === 'vr';
+    inputs.forEach((inp) => { inp.cmodel.visible = kind === 'vr'; inp.hmodel.visible = kind === 'vr'; });
+    s.addEventListener('end', () => { st.xr = null; scene.background = BG; room.visible = true; table.visible = false; pmesh.visible = false; inputs.forEach((x) => x.reticle.visible = false); previewPose(); });
+    inputs.forEach(requestHitTest);
+  } catch (e) { setMsg('Could not start ' + kind.toUpperCase() + ': ' + e.message); }
+}
+function firstXRFrame() {
+  const { p, d } = headPose(); setSize(0);
+  const at = p.clone().addScaledVector(d, 0.9);
+  if (st.xr === 'vr') { table.position.set(at.x, 0.36, at.z); table.rotation.y = Math.atan2(d.x, d.z); at.y = 0.72; st.surfaceY = 0.72; }
+  else at.y = Math.max(0.5, p.y - 0.55);
+  dio.position.copy(at); dio.rotation.y = Math.atan2(d.x, d.z);
+  pmesh.visible = true; pb.t = T0; pb.playing = true; pb.dir = 1;
+  setMsg(st.xr === 'vr' ? 'Grip the base to move it. Wrist panel: play, rewind, speed, size.' : 'Point at a table or the floor and press to put the diorama down.');
+}
+function previewPose() {
+  dio.position.set(0, 0, 0); dio.rotation.set(0, 0, 0); place.sizeIdx = 0; place.k = SIZES[0].k; applyScale();
+  const far = Math.max(1, 1.5 / camera.aspect); orbit.target.set(0, 0.12, 0); camera.position.set(0.55 * far, 0.95 * far, 1.35 * far); orbit.update();
+}
+previewPose();
+
+/* ---------- per frame ---------- */
+const clock = new THREE.Clock();
+let boardT = 0;
+renderer.setAnimationLoop((now, frame) => {
+  const dt = Math.min(0.05, clock.getDelta());
+  if (frame && st.needsStart) { st.needsStart = false; firstXRFrame(); }
+  let stick = 0;
+  if (frame) {
+    const ref = renderer.xr.getReferenceSpace();
+    for (const inp of inputs) {
+      inp.hit = null;
+      if (inp.hts) { const r = frame.getHitTestResults(inp.hts)[0], pose = r && r.getPose(ref); if (pose) inp.hit = new THREE.Matrix4().fromArray(pose.transform.matrix); }
+      inp.reticle.visible = !!inp.hit && !st.held && !st.placed; if (inp.hit) inp.reticle.matrix.copy(inp.hit);
+      const gp = inp.src && inp.src.gamepad;
+      if (gp) {
+        const ax = gp.axes[2] || 0; if (Math.abs(ax) > 0.2) stick = ax;   // thumbstick left/right: scrub
+        [4, 5].forEach((b) => { const down = gp.buttons[b] && gp.buttons[b].pressed; if (down && !inp.btn[b]) pressBtn(b === 4 ? 1 : 0); inp.btn[b] = down; });   // A/X play-pause, B/Y rewind
+      }
+    }
+    // the held base follows the hand: position, and turns with the wrist
+    if (st.held) { const p = holdPoint(st.held); if (p) { dio.position.copy(st.held.d0).add(p.sub(st.held.p0)); if (place.sizeIdx === 1) dio.position.y = 0; dio.rotation.y = st.held.yaw0 + (handYaw(st.held) - st.held.a0); } }
+    // wrist panel over the left hand
+    const L = inputs.find((x) => x.src && x.src.handedness === 'left') || inputs.find((x) => x.src);
+    if (L) { const an = isHand(L) ? L.hand.joints['wrist'] : L.grip; if (an) { const ap = an.getWorldPosition(new THREE.Vector3()); pmesh.position.copy(ap).add(new THREE.Vector3(0, 0.12, 0)); pmesh.lookAt(headPose().p); } }
+    let hv = -1;
+    for (const inp of inputs) { if (!inp.src || inp === L) continue; const h = aim(inp).intersectObject(pmesh)[0]; if (h) { hv = panelHit(h.uv); if (st.scrubbing === inp) pb.t = sliderT(h.uv); } }
+    if (hv !== panelHover) { panelHover = hv; drawPanel(); }
+  }
+  // time
+  const before = pb.t;
+  if (stick) { pb.t += stick * 6 * dt; pb.scrub = true; } else if (!st.scrubbing && !scrubbing2D) pb.scrub = false;
+  if (pb.playing && !pb.scrub) pb.t += dt * SPEEDS[pb.speedIdx] * pb.dir;
+  if (pb.t >= T1) { pb.t = T1; if (pb.dir > 0) { pb.playing = false; syncButtons(); } }
+  if (pb.t <= T0) { pb.t = T0; if (pb.dir < 0) { pb.dir = 1; pb.playing = false; syncButtons(); } }
+  poseCars(pb.t - before);
+  boardT -= dt;
+  if (boardT <= 0) { boardT = 0.1; updateBoards(); }
+  if (!renderer.xr.isPresenting) orbit.update();
+  renderer.render(scene, camera);
+});
+
+/* ---------- timing board: on the page, and a little tower on the diorama ---------- */
+const bc = document.createElement('canvas'); bc.width = 320; bc.height = 40 + 34 * racers.length; const btex = new THREE.CanvasTexture(bc);
+const tower = new THREE.Mesh(new THREE.PlaneGeometry(1, bc.height / bc.width), new THREE.MeshBasicMaterial({ map: btex, transparent: true, side: THREE.DoubleSide }));
+const towerPost = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1, 0.6), toonMat(0x2b3142));
+world.add(tower, towerPost);
+{ const L0 = R.line0, sx = L0.x - Math.sin(L0.th) * (W2 + 14), sz = L0.z + Math.cos(L0.th) * (W2 + 14), sy = L0.y; // beside the timing line
+  tower.scale.setScalar(34); tower.position.set(sx, sy + 8 + 17 * bc.height / bc.width, sz); tower.rotation.y = -L0.th + Math.PI / 2;
+  towerPost.scale.set(1, 8, 1); towerPost.position.set(sx, sy + 4, sz); }
+let lastBoard = '';
+function updateBoards() {
+  const rows = boardRows(), key = fmt(pb.t) + rows.map((r) => r.join()).join();
+  if (key === lastBoard) return; lastBoard = key;
+  $('board').textContent = rows.map((r) => r[0] + ' ' + r[1].padEnd(8) + ' ' + r[2]).join('\n');
+  const g = bc.getContext('2d'); g.clearRect(0, 0, bc.width, bc.height); g.fillStyle = 'rgba(16,19,28,.92)'; g.beginPath(); g.roundRect(0, 0, bc.width, bc.height, 16); g.fill();
+  g.fillStyle = '#e8402f'; g.font = 'italic 900 22px system-ui'; g.fillText('LAP', 14, 29); g.fillStyle = '#f3f1ea'; g.font = '800 22px ui-monospace, monospace'; g.textAlign = 'right'; g.fillText(fmt(pb.t), bc.width - 14, 29); g.textAlign = 'left';
+  rows.forEach((r, k) => { const y = 40 + k * 34; g.fillStyle = r[3]; g.fillRect(10, y + 4, 26, 26); g.fillStyle = '#10131c'; g.font = '900 18px system-ui'; g.fillText(r[0], 17, y + 24);
+    g.fillStyle = '#f3f1ea'; g.font = '700 19px system-ui'; g.fillText(r[1], 46, y + 24); g.font = '700 17px ui-monospace, monospace'; g.textAlign = 'right'; g.fillText(r[2], bc.width - 12, y + 24); g.textAlign = 'left'; });
+  btex.needsUpdate = true;
+  if (!scrubbing2D) $('tRange').value = Math.round(1000 * (pb.t - T0) / (T1 - T0));
+  $('tNow').textContent = fmt(pb.t);
+  if (pmesh.visible) drawPanel();
+}
+
+/* ---------- page controls (phone / PC preview) ---------- */
+let scrubbing2D = false;
+function syncButtons() {
+  $('bPlay').textContent = pb.playing && pb.dir > 0 ? '❚❚ Pause' : '▶ Play';
+  $('bRew').classList.toggle('on', pb.playing && pb.dir < 0); $('bSpeed').textContent = SPEEDS[pb.speedIdx] + '×'; $('bLines').classList.toggle('on', pb.lines);
+}
+$('bRew').onclick = () => pressBtn(0);
+$('bPlay').onclick = () => pressBtn(1);
+$('bSpeed').onclick = () => pressBtn(2);
+$('bLines').onclick = () => { pb.lines = !pb.lines; racers.forEach((P) => P.line.visible = pb.lines); syncButtons(); };
+const tr = $('tRange');
+tr.addEventListener('pointerdown', () => { scrubbing2D = true; pb.scrub = true; });
+tr.addEventListener('input', () => { pb.t = T0 + (T1 - T0) * tr.value / 1000; });
+addEventListener('pointerup', () => { if (scrubbing2D) { scrubbing2D = false; pb.scrub = false; } });
+$('tEnd').textContent = fmt(T1);
+$('bMR').onclick = () => startXR('mr'); $('bVR').onclick = () => startXR('vr');
+if (navigator.xr) {
+  navigator.xr.isSessionSupported('immersive-ar').then((ok) => $('bMR').hidden = !ok).catch(() => {});
+  navigator.xr.isSessionSupported('immersive-vr').then((ok) => $('bVR').hidden = !ok).catch(() => {});
+}
+addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+syncButtons(); drawPanel(); updateBoards();
+setMsg(R.title + '. Drag to look round. On the Quest, press Enter MR.');
+window.RP = { pb, racers, dio, place, setSize, pressBtn, T0, T1, camera, orbit };   // test hook
+console.log('Replay diorama ' + VERSION);
+</script>
+</body>
+</html>

@@ -15,6 +15,7 @@
   #bar button { font: 700 15px system-ui, sans-serif; padding: 12px 16px; border-radius: 10px; border: 0; background: #262b3a; color: #f3f1ea; }
   #bar button.xr { background: #e8402f; }
   #bar button[hidden] { display: none; }
+  #bar a { font: 700 15px system-ui, sans-serif; padding: 12px 16px; border-radius: 10px; background: #f3f1ea; color: #10131c; text-decoration: none; }
   #credit { position: fixed; left: 0; right: 0; bottom: 70px; font-size: 10px; opacity: .45; text-align: center; padding: 0 12px; }
 </style>
 <script type="importmap">
@@ -32,14 +33,16 @@
   <button id="bLights">Lights</button>
   <button id="bPaint">Paint</button>
   <button id="bBounce">Bounce</button>
+  <a id="bReplay" href="replay.html">Replay diorama</a>
 </div>
 <script type="module">
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFactory.js';
 import { XRHandModelFactory } from 'three/addons/webxr/XRHandModelFactory.js';
+import { loadCar, buildCar } from './lib/car.js';
 
-const VERSION = 'v0.11';
+const VERSION = 'v0.2';
 const TOY = 1 / 18;                       // classic diecast scale
 const PAINTS = [0xf3f1ea, 0xc8102e, 0x1f4fa8, 0x111318, 0xf2c200, 0x2e7d4f, 0xe86a1c, 0x8a8f98];
 const $ = (id) => document.getElementById(id);
@@ -73,106 +76,9 @@ const plinth = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.25, 0.9, 40), n
 plinth.position.set(0, 0.45, -0.6); plinth.visible = false; scene.add(plinth);
 
 /* ---------- the car, built from Slideways' own model data ---------- */
-const CAR = await (await fetch('cars/truena.json')).json();
+const CAR = await loadCar('truena');
 $('credit').textContent = 'Model: ' + CAR.credit;
-const raw = (s) => { const b = atob(s), u = new Uint8Array(b.length); for (let k = 0; k < b.length; k++) u[k] = b.charCodeAt(k); return u.buffer; };
-const GRAD2 = new THREE.DataTexture(new Uint8Array([150, 255]), 2, 1, THREE.RedFormat);
-GRAD2.minFilter = GRAD2.magFilter = THREE.NearestFilter; GRAD2.needsUpdate = true;
-const toonMat = (c) => new THREE.MeshToonMaterial({ color: c, gradientMap: GRAD2 });
-
-function mdlGeo(e) {          // same decoding as the game's mdlGeo
-  const p = new Int16Array(raw(e.p)), pos = new Float32Array(p.length);
-  for (let k = 0; k < p.length; k++) pos[k] = p[k] / 1000;
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  g.setIndex(new THREE.BufferAttribute(e.w === 2 ? new Uint16Array(raw(e.i)) : new Uint32Array(raw(e.i)), 1));
-  const i8 = (s) => { const q = new Int8Array(raw(s)), f = new Float32Array(q.length); for (let k = 0; k < q.length; k++) f[k] = q[k] / 127; return f; };
-  if (e.nm) g.setAttribute('normal', new THREE.BufferAttribute(i8(e.nm), 3)); else g.computeVertexNormals();
-  if (e.o) g.userData.ol = i8(e.o);
-  return g;
-}
-function outlineOf(g, d) {
-  const o = g.clone(), p = o.attributes.position, n = g.userData.ol ? new THREE.BufferAttribute(g.userData.ol, 3) : o.attributes.normal;
-  for (let k = 0; k < p.count; k++) p.setXYZ(k, p.getX(k) + n.getX(k) * d, p.getY(k) + n.getY(k) * d, p.getZ(k) + n.getZ(k) * d);
-  return o;
-}
-function wheelGeo(o, colours) {
-  if (!o) return null;
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(raw(o.pos)), 3));
-  if (colours) g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(raw(o.col)), 3));
-  g.setIndex(new THREE.BufferAttribute(o.i32 ? new Uint32Array(raw(o.idx)) : new Uint16Array(raw(o.idx)), 1));
-  g.computeVertexNormals(); return g;
-}
-function spriteTex(draw) { const c = document.createElement('canvas'); c.width = c.height = 128; draw(c.getContext('2d'), 128); return new THREE.CanvasTexture(c); }
-const FLARE = spriteTex((g, w) => { const c = w / 2, gr = g.createRadialGradient(c, c, 0, c, c, c);
-  gr.addColorStop(0, 'rgba(255,252,235,1)'); gr.addColorStop(0.1, 'rgba(255,244,210,.9)'); gr.addColorStop(0.3, 'rgba(255,214,150,.3)'); gr.addColorStop(1, 'rgba(255,190,120,0)');
-  g.fillStyle = gr; g.fillRect(0, 0, w, w); });
-const GLOW = spriteTex((g, w) => { const c = w / 2, gr = g.createRadialGradient(c, c, 0, c, c, c);
-  gr.addColorStop(0, 'rgba(255,120,110,1)'); gr.addColorStop(0.2, 'rgba(255,60,50,.75)'); gr.addColorStop(0.55, 'rgba(220,20,20,.18)'); gr.addColorStop(1, 'rgba(200,0,0,0)');
-  g.fillStyle = gr; g.fillRect(0, 0, w, w); });
-
-function buildCar() {
-  const S = CAR.spec, M = CAR.model, root = new THREE.Group(), body = new THREE.Group(); root.add(body);
-  const tail = new THREE.MeshBasicMaterial({ color: 0x6b1a1a }), head = new THREE.MeshBasicMaterial({ color: 0xfff0b0 });
-  const mats = { paint: toonMat(S.paint), dark: toonMat(0x14161b), chrome: toonMat(0xc9ced6), glass: toonMat(0x121a2b),
-    lampW: head, lampR: tail, amber: new THREE.MeshBasicMaterial({ color: 0xf4a53a }), plate: new THREE.MeshBasicMaterial({ color: 0xf2f0e6 }) };
-  const olMat = new THREE.MeshBasicMaterial({ color: 0x0b0d14, side: THREE.BackSide }), olPush = olMat.clone();
-  olPush.onBeforeCompile = (sh) => { sh.vertexShader = sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n  mvPosition.xyz += normalize(mvPosition.xyz) * 0.04 * length(modelMatrix[0].xyz);\n  gl_Position = projectionMatrix * mvPosition;'); };
-  olPush.customProgramCacheKey = () => 'olPush';
-  const geos = {}, pickable = [];
-  for (const r in M.parts) {
-    const geo = geos[r] = mdlGeo(M.parts[r]), mesh = new THREE.Mesh(geo, mats[r]); body.add(mesh); pickable.push(mesh);
-    if (r === 'paint' || r === 'dark' || r === 'glass') body.add(new THREE.Mesh(outlineOf(geo, 0.02), geo.userData.ol ? olPush : olMat));
-  }
-  // wheels: the game's garage wheel (style, size and colour from the car's spec)
-  const wg = wheelGeo(CAR.wheel.wheel, true), cg = wheelGeo(CAR.wheel.caliper, false), og = wheelGeo(CAR.wheel.outline, false);
-  const wm = new THREE.MeshToonMaterial({ color: 0xffffff, gradientMap: GRAD2, vertexColors: true }), cm = toonMat(0x7a1c16);
-  const spins = [];
-  for (const [axle, side] of [['front', 1], ['front', -1], ['rear', 1], ['rear', -1]]) {
-    const c = M.wheels[axle].c, pivot = new THREE.Group(), spin = new THREE.Group(), mir = new THREE.Group();
-    pivot.position.set(c[0], c[1], c[2] * side);
-    if (side < 0) mir.scale.z = -1;
-    const wmesh = new THREE.Mesh(wg, wm); mir.add(wmesh); pickable.push(wmesh);
-    if (og) mir.add(new THREE.Mesh(og, olMat));
-    spin.add(mir); pivot.add(spin);
-    if (cg) { const cal = new THREE.Group(); if (side < 0) cal.scale.z = -1; cal.add(new THREE.Mesh(cg, cm)); pivot.add(cal); }
-    root.add(pivot); spins.push(spin);
-  }
-  // lamps (same spot-finding as the game's lampSpots)
-  const front = S.wheelbase / 2 + 0.88, hz = S.width * 0.31;
-  const pick = (geo, fr) => {
-    if (!geo) return null; const p = geo.attributes.position.array, out = [];
-    for (const sg of [1, -1]) {
-      let ext = fr ? -1e9 : 1e9;
-      for (let k = 0; k < p.length; k += 3) if (p[k + 2] * sg > 0) ext = fr ? Math.max(ext, p[k]) : Math.min(ext, p[k]);
-      let n = 0, y = 0, z = 0;
-      for (let k = 0; k < p.length; k += 3) if (p[k + 2] * sg > 0 && Math.abs(p[k] - ext) < 0.35) { n++; y += p[k + 1]; z += p[k + 2]; }
-      if (!n) return null; out.push(new THREE.Vector3(ext, y / n, z / n));
-    }
-    return out;
-  };
-  const heads = pick(geos.lampW, true) || [new THREE.Vector3(front - 0.05, 0.62, hz), new THREE.Vector3(front - 0.05, 0.62, -hz)];
-  const tails = pick(geos.lampR, false) || [];
-  if (!geos.lampW) heads.forEach((v) => {      // closed pop-ups: small lamps set into the nose
-    let ext = -1e9;
-    for (const k in geos) { const q = geos[k].attributes.position.array; for (let i = 0; i < q.length; i += 3) if (Math.abs(q[i + 1] - v.y) < 0.05 && Math.abs(q[i + 2] - v.z) < 0.12) ext = Math.max(ext, q[i]); }
-    if (ext > 0) v.x = ext - 0.015;
-    const m = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.1, 0.3), head); m.position.copy(v); body.add(m);
-  });
-  const flares = heads.map((v) => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: FLARE, transparent: true, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0 }));
-    s.position.set(v.x + 0.08, v.y, v.z); s.scale.set(0.9, 0.9, 1); s.renderOrder = 20; body.add(s); return s; });
-  const glows = tails.map((v) => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: GLOW, transparent: true, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0 }));
-    s.position.set(v.x - 0.12, v.y, v.z); s.scale.set(0.8, 0.8, 1); s.renderOrder = 19; body.add(s); return s; });
-  // soft contact shadow
-  const sc = document.createElement('canvas'); sc.width = sc.height = 64;
-  const sx = sc.getContext('2d'), gr = sx.createRadialGradient(32, 32, 4, 32, 32, 31);
-  gr.addColorStop(0, 'rgba(0,0,0,.55)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); sx.fillStyle = gr; sx.fillRect(0, 0, 64, 64);
-  const shadow = new THREE.Mesh(new THREE.PlaneGeometry(5.4, 2.8), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(sc), transparent: true, depthWrite: false }));
-  shadow.rotation.x = -Math.PI / 2; shadow.position.y = 0.01; root.add(shadow);
-  return { root, body, spins, pickable, shadow, paint: mats.paint, tail, flares, glows };
-}
-const car = buildCar();
+const car = buildCar(CAR);
 scene.add(car.root);
 
 /* ---------- state ---------- */
