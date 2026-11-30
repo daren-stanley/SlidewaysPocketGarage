@@ -4,28 +4,51 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Slideways Pocket Garage · Replays</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Bebas+Neue&family=Kanit:ital,wght@1,900&display=swap" rel="stylesheet">
 <style>
-  html, body { margin: 0; background: #10131c; color: #f3f1ea; font-family: system-ui, sans-serif; }
-  main { max-width: 760px; margin: 0 auto; padding: 18px 16px 40px; }
-  h1 { margin: 0 0 4px; font: italic 900 28px/1 system-ui, sans-serif; } h1 span { color: #e8402f; }
-  .sub { opacity: .7; font-size: 14px; margin: 0 0 16px; }
-  .card { background: #1a1f2c; border-radius: 14px; padding: 14px; margin-bottom: 14px; }
-  input { font: 16px system-ui; padding: 12px; border-radius: 10px; border: 0; background: #262b3a; color: #f3f1ea; width: 100%; box-sizing: border-box; margin-bottom: 8px; }
-  button, a.b { font: 700 16px system-ui; padding: 12px 16px; border-radius: 10px; border: 0; background: #262b3a; color: #f3f1ea; text-decoration: none; display: inline-block; cursor: pointer; }
-  .red { background: #e8402f !important; }
-  .tabs { display: flex; gap: 8px; margin-bottom: 12px; } .tabs button.on { background: #e8402f; }
-  .row { display: flex; align-items: center; gap: 8px; padding: 10px 0; border-top: 1px solid #262b3a; flex-wrap: wrap; }
+  /* the Slideways leaderboard look: paper, hard ink borders and shadows, Kanit / Bebas Neue / Barlow Condensed */
+  :root { --mbk: #141416; --mbt: #ffe600; --mp: #f3eee1; --mp2: #e6dcc6; --mi: #141416; --mm: #5d584d; --mr: #d41f2a; --mn: #ffe600; --mcard: #fffdf6; --mh: rgba(20,20,22,.16); }
+  html, body { margin: 0; background: var(--mp); color: var(--mi); font-family: 'Barlow Condensed', system-ui, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 16px 14px 40px; }
+  .pgH { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; border-bottom: 4px solid var(--mi); padding-bottom: 6px; }
+  .pgH .kick { background: var(--mr); color: #fff; font: 400 20px 'Bebas Neue', sans-serif; padding: 2px 10px; transform: skewX(-10deg); }
+  .pgH h1 { margin: 0; font: 900 italic clamp(30px, 6vw, 46px)/1 'Kanit', 'Barlow Condensed', sans-serif; letter-spacing: -1px; }
+  .pgH .mj { color: var(--mr); font-size: 18px; font-weight: 700; }
+  .sub { color: var(--mm); font-size: 17px; font-weight: 600; margin: 8px 0 12px; }
+  .card { background: var(--mcard); border: 2px solid var(--mi); box-shadow: 3px 3px 0 var(--mi); padding: 12px; margin-bottom: 14px; }
+  input { font: 600 18px 'Barlow Condensed', sans-serif; padding: 10px; border: 2px solid var(--mi); background: #fff; color: var(--mi); width: 100%; box-sizing: border-box; margin-bottom: 8px; }
+  button, a.b { font: 400 20px 'Bebas Neue', sans-serif; letter-spacing: .04em; padding: 6px 14px; border: 2px solid var(--mi); background: var(--mcard); color: var(--mi); box-shadow: 2px 2px 0 var(--mi); text-decoration: none; display: inline-block; cursor: pointer; }
+  button:active, a.b:active { transform: translate(1px, 1px); box-shadow: 1px 1px 0 var(--mi); }
+  .red { background: var(--mr) !important; color: #fff !important; }
+  .flt { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px 10px; margin: 0 0 12px; }
+  .flt .full { grid-column: 1 / -1; }
+  .flt small { display: block; font: 700 12px 'Barlow Condensed', sans-serif; letter-spacing: .14em; text-transform: uppercase; color: var(--mm); margin-bottom: 4px; }
+  .seg { display: flex; border: 2px solid var(--mi); }
+  .seg button { flex: 1; border: 0; box-shadow: none; background: transparent; font-size: 18px; padding: 5px 4px; min-height: 36px; }
+  .seg button:active { transform: none; }
+  .seg button[aria-pressed=true] { background: var(--mbk); color: var(--mbt); }
+  .row { padding: 8px 0 10px; border-top: 1px solid var(--mh); }
   .row:first-child { border-top: 0; }
-  .row .t { flex: 1 1 180px; font-weight: 800; font-size: 17px; } .row .t small { display: block; font-weight: 500; opacity: .65; font-size: 13px; }
-  .row a.b { padding: 10px 14px; font-size: 15px; }
-  .lock { opacity: .55; font-size: 14px; }
-  #msg { min-height: 20px; font-size: 14px; color: #f4a53a; }
+  .row .t { font: 900 italic 19px/1.1 'Kanit', sans-serif; margin-bottom: 6px; } .row .t small { display: block; font: 600 14px 'Barlow Condensed', sans-serif; font-style: normal; color: var(--mm); margin-top: 2px; }
+  .cells { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+  .cells a.b, .cells span.b { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; padding: 5px 2px 6px; min-height: 58px; text-align: center; box-sizing: border-box; min-width: 0; }
+  .cells .l { font: 400 17px/1 'Bebas Neue', sans-serif; letter-spacing: .06em; color: var(--mr); } .cells .n .l { color: #3a4a78; }
+  .cells .v { font: 400 21px/1 'Bebas Neue', sans-serif; letter-spacing: .02em; }
+  .cells .w { font: 700 12px/1 'Barlow Condensed', sans-serif; color: var(--mm); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cells .n { background: #e9ecf7; }
+  .cells .x { opacity: .5; }
+  .cells span.b, .cells span.b.x { opacity: .38; filter: grayscale(1); box-shadow: none; border-style: dashed; cursor: default; background: var(--mp2); }   /* no record set: greyed out, not a link */
+  .row.dly { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; } .row.dly .t { flex: 1 1 180px; margin: 0; }
+  .lock { color: var(--mm); font-size: 16px; font-weight: 600; }
+  .bdNote { color: var(--mm); font-size: 14px; font-weight: 600; margin: 0 0 10px; }
+  #msg { min-height: 20px; font-size: 16px; font-weight: 700; color: var(--mr); }
   [hidden] { display: none !important; }
 </style>
 </head>
 <body>
 <main>
-  <h1>REPLAY <span>DIORAMAS</span></h1>
+  <header class="pgH"><span class="kick">Replays</span><h1>Replay Dioramas</h1><span class="mj">リプレイ</span></header>
   <p class="sub">Real Slideways runs on a tabletop track. Pick one here, then press Enter MR on the Quest.</p>
   <div class="card" id="signin" hidden>
     <b>Sign in with your Slideways account</b>
@@ -36,42 +59,94 @@
   </div>
   <div class="card" id="who" hidden><span id="whoT"></span> <button id="bOut" style="float:right;padding:6px 12px;font-size:14px">Sign out</button></div>
   <div id="msg"></div>
-  <div class="tabs"><button id="tTT" class="on">Time Trial</button><button id="tDC">Daily</button><button id="tPU">Pursuit</button></div>
+  <div class="flt">
+    <div class="full"><small>Board</small><div class="seg" id="fBoard"><button data-v="tt" aria-pressed="true">Time Trial</button><button data-v="dc" aria-pressed="false">Daily</button><button data-v="pu" aria-pressed="false">Pursuit</button></div></div>
+    <div class="tt"><small>Track type</small><div class="seg" id="fType"><button data-v="all" aria-pressed="true">All</button><button data-v="circuit" aria-pressed="false">Circuit</button><button data-v="stage" aria-pressed="false">Stage</button></div></div>
+    <div class="tt"><small>Records</small><div class="seg" id="fRec"><button data-v="all" aria-pressed="true">All</button><button data-v="set" aria-pressed="false">Set</button></div></div>
+    <div class="tt"><small>Light</small><div class="seg" id="fLight"><button data-v="all" aria-pressed="true">All</button><button data-v="day" aria-pressed="false">Day</button><button data-v="night" aria-pressed="false">Night</button></div></div>
+    <div class="tt"><small>Score</small><div class="seg" id="fScore"><button data-v="all" aria-pressed="true">All</button><button data-v="lap" aria-pressed="false">Time</button><button data-v="drift" aria-pressed="false">Drift</button></div></div>
+  </div>
+  <p class="bdNote" id="recNote"></p>
   <div class="card" id="pTT"></div>
   <div class="card" id="pDC" hidden></div>
   <div class="card" id="pPU" hidden><span class="lock">Pursuit replays are coming next: the target and the chaser on the same board, with the catch marked on the time slider.</span></div>
-  <div class="card"><div class="row"><div class="t">Offline demo<small>Mountain Pass · top 3 laps (no sign-in)</small></div><a class="b" href="replay.html?track=touge">Open</a></div>
-    <div class="row"><div class="t">Pocket Garage<small>Pick up the cars</small></div><a class="b" href="index.html">Garage</a></div></div>
+  <div class="card"><div class="row dly"><div class="t">Offline demo<small>Mountain Pass · top 3 laps (no sign-in)</small></div><a class="b" href="replay.html?track=touge">Open</a></div>
+    <div class="row dly"><div class="t">Pocket Garage<small>Pick up the cars</small></div><a class="b" href="index.html">Garage</a></div></div>
 </main>
 <script type="module">
-import { signedIn, signIn, signOut, dioramaCall } from './lib/online.js';
+import { signedIn, signIn, signOut, dioramaCall, restGet } from './lib/online.js';
 const $ = (id) => document.getElementById(id), msg = (t) => $('msg').textContent = t || '';
 const TRACKS = await (await fetch('tracks/index.json')).json();
 const trackOf = (key) => TRACKS.find((t) => t.key === key.replace(/_night$/, ''));
 const link = (q) => 'replay.html?' + new URLSearchParams(q).toString();
 const CARN = { '51l80': 'Sil-8T', truena: 'Hachi-Raku', x7: 'X7', x5: 'X5', ar32: 'AR32-GTR', bunny: 'Breezy Bunny', escort: 'Fjord Chaperon', evo6: 'Prancer', m140: 'EM140', c6: 'Curvette' };
+const esc = (x) => String(x == null ? '' : x).replace(/[<>&"]/g, '');
+const fmtLap = (ms) => { const s = ms / 1000, m = Math.floor(s / 60); return m + ':' + (s - m * 60).toFixed(2).padStart(5, '0'); };
+const STAGE = /^(cr2?|hr|cg2?)_/;   // the game's own rule for a stage (point to point) rather than a circuit
+const F = { board: 'tt', type: 'all', rec: 'all', light: 'all', score: 'all' };
+let REC = null;   // `${record_key}|${measure}` -> the #1 row of the game's all-time board; null while unknown (signed out or not loaded)
+
+// which boards have a record: the game's leaderboard view, #1 of every board on the newest physics version
+async function loadRecords() {
+  REC = null; if (!signedIn()) return;
+  const v = await restGet('leaderboard?select=physics_version&order=physics_version.desc&limit=1');
+  if (!v.ok || !v.j || !v.j.length) return;
+  const r = await restGet('leaderboard?physics_version=eq.' + v.j[0].physics_version + '&rank=eq.1&select=record_key,measure,value,name,car,entries&limit=1000');
+  if (r.ok && Array.isArray(r.j)) { REC = {}; for (const x of r.j) REC[x.record_key + '|' + x.measure] = x; }
+}
+const recOf = (key, m) => (REC ? REC[key + '|' + m] || null : undefined);   // undefined = unknown, null = none set
+
+function cell(t, key, m, night) {
+  const k = key + (night ? '_night' : ''), r = recOf(k, m), lab = (m === 'lap' ? 'Lap' : 'Drift') + (night ? ' ☾' : '');
+  if (r === null) return '<span class="b' + (night ? ' n' : '') + '" aria-disabled="true" title="No record set yet"><span class="l">' + lab + '</span><span class="v">–</span><span class="w">no record</span></span>';
+  const val = r ? (m === 'lap' ? fmtLap(r.value) : Number(r.value).toLocaleString('en-GB')) : '', who = r ? esc(r.name) : '';
+  return '<a class="b' + (night ? ' n' : '') + '" href="' + link({ track: t.track, key: k, measure: m, scope: 'board' }) + '"' + (r ? ' title="' + who + ' · ' + esc(CARN[r.car] || r.car) + ' · ' + r.entries + ' on the board"' : '') + '><span class="l">' + lab + '</span>' +
+    (r ? '<span class="v">' + val + '</span><span class="w">' + who + '</span>' : '') + '</a>';
+}
+function renderTT() {
+  const CELLS = [['lap', false], ['drift', false], ['lap', true], ['drift', true]];   // always four per row, in this order
+  const rows = TRACKS.filter((t) => F.type === 'all' || (F.type === 'stage') === STAGE.test(t.key)).map((t) => {
+    const has = ([m, n]) => !(n && !t.night), fits = ([m, n]) => (F.score === 'all' || F.score === m) && (F.light === 'all' || (F.light === 'night') === n);
+    const html = CELLS.map((c) => { const [m, n] = c, x = fits(c) ? '' : ' x';   // x: outside the Score / Light filter, shown but faded
+      if (!has(c)) return '<span class="b n' + x + '" aria-disabled="true" title="No night version"><span class="l">' + (m === 'lap' ? 'Lap' : 'Drift') + ' ☾</span><span class="v">–</span><span class="w">no night</span></span>';
+      return cell(t, t.key, m, n).replace('class="b', 'class="b' + x); });
+    const rel = CELLS.filter((c) => has(c) && fits(c));
+    return { t, html, ok: rel.length > 0 && (F.rec === 'all' || REC === null || rel.some(([m, n]) => recOf(t.key + (n ? '_night' : ''), m))) };
+  }).filter((x) => x.ok);
+  $('pTT').innerHTML = rows.map((x) => '<div class="row"><div class="t">' + x.t.title + '</div><div class="cells">' + x.html.join('') + '</div></div>').join('') || '<span class="lock">No tracks match these filters.</span>';
+  $('recNote').textContent = signedIn() ? (REC ? 'Greyed out: nobody has set a record there yet.' : '') : 'Sign in to see the record on each board; greyed-out buttons have no record set.';
+}
 function render() {
   const s = signedIn();
   $('signin').hidden = !!s; $('who').hidden = !s; $('whoT').textContent = s ? 'Driving as ' + (s.name || s.email) : '';
-  // Time Trial: every track, lap or drift, day or night
-  $('pTT').innerHTML = TRACKS.map((t) => '<div class="row"><div class="t">' + t.title + '</div>' +
-    [['lap', 'Lap'], ['drift', 'Drift']].map(([m, l]) => '<a class="b" href="' + link({ track: t.track, key: t.key, measure: m, scope: 'board' }) + '">' + l + '</a>' +
-      (t.night ? '<a class="b" href="' + link({ track: t.track, key: t.key + '_night', measure: m, scope: 'board' }) + '">' + l + ' ☾</a>' : '')).join('') + '</div>').join('');
+  renderTT();
   if (s) loadDailies(); else $('pDC').innerHTML = '<span class="lock">Sign in to see the Daily Challenges.</span>';
 }
 async function loadDailies() {
   $('pDC').innerHTML = '<span class="lock">Loading…</span>';
   const r = await dioramaCall({ action: 'dailies' });
   if (!r.ok) { if (r.error === 'signed_out') { signOut(); render(); } $('pDC').innerHTML = '<span class="lock">Could not load the Dailies (' + (r.error || '?') + ').</span>'; return; }
-  $('pDC').innerHTML = r.dailies.map((d) => { const t = trackOf(d.key), name = (t ? t.title : d.key) + (/_night$/.test(d.key) ? ' ☾' : ''), today = d.day === r.today;
+  const list = r.dailies.filter((d) => { const t = trackOf(d.key); return (F.type === 'all' || !t || (F.type === 'stage') === STAGE.test(t.key)) && (F.light === 'all' || (F.light === 'night') === /_night$/.test(d.key)) && (F.score === 'all' || F.score === d.measure); });
+  $('pDC').innerHTML = list.map((d) => { const t = trackOf(d.key), name = (t ? t.title : d.key) + (/_night$/.test(d.key) ? ' ☾' : ''), today = d.day === r.today;
     const what = (d.measure === 'drift' ? 'Drift' : 'Lap') + ' · ' + (CARN[d.car] || d.car) + (today ? ' · today' : '');
     const go = !t ? '<span class="lock">track not in the Pocket Garage yet</span>' : today && !d.entered ? '<span class="lock">Drive it first: today opens once you have entered</span>'
       : '<a class="b" href="' + link({ track: t.track, key: d.key, measure: d.measure, scope: 'daily', day: d.day }) + '">Watch</a>';
-    return '<div class="row"><div class="t">' + d.day + ' · ' + name + '<small>' + what + '</small></div>' + go + '</div>'; }).join('') || '<span class="lock">No Dailies yet.</span>';
+    return '<div class="row dly"><div class="t">' + d.day + ' · ' + name + '<small>' + what + '</small></div>' + go + '</div>'; }).join('') || '<span class="lock">No Dailies match these filters.</span>';
 }
-$('bIn').onclick = async () => { msg('Signing in…'); try { await signIn($('em').value.trim(), $('pw').value); msg(''); render(); } catch (e) { msg(e.message); } };
-$('bOut').onclick = () => { signOut(); render(); };
-for (const [b, p] of [['tTT', 'pTT'], ['tDC', 'pDC'], ['tPU', 'pPU']]) $(b).onclick = () => { for (const [b2, p2] of [['tTT', 'pTT'], ['tDC', 'pDC'], ['tPU', 'pPU']]) { $(b2).classList.toggle('on', b2 === b); $(p2).hidden = p2 !== p; } };
+$('bIn').onclick = async () => { msg('Signing in…'); try { await signIn($('em').value.trim(), $('pw').value); msg(''); await loadRecords(); render(); } catch (e) { msg(e.message); } };
+$('bOut').onclick = () => { signOut(); REC = null; render(); };
+// filters (segmented buttons, like the game's leaderboard)
+const SEG = { fBoard: 'board', fType: 'type', fRec: 'rec', fLight: 'light', fScore: 'score' };
+function syncFilters() {
+  for (const [id, k] of Object.entries(SEG)) $(id).querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === F[k])));
+  $('pTT').hidden = F.board !== 'tt'; $('pDC').hidden = F.board !== 'dc'; $('pPU').hidden = F.board !== 'pu';
+  document.querySelectorAll('.flt .tt').forEach((e) => { e.hidden = F.board === 'pu'; });
+  document.querySelectorAll('.flt .tt').forEach((e) => { if (F.board !== 'tt' && e.querySelector('#fRec')) e.hidden = true; });
+  $('recNote').hidden = F.board !== 'tt';
+}
+for (const [id, k] of Object.entries(SEG)) $(id).onclick = (e) => { const b = e.target.closest('button'); if (!b) return; F[k] = b.dataset.v; syncFilters(); renderTT(); if (k !== 'board' && F.board === 'dc' && signedIn()) loadDailies(); };
+syncFilters();
+await loadRecords();
 render();
 </script>
 </body>

@@ -55,5 +55,6 @@ Gearshift bang: "Hit someting" by freesound_community (Pixabay), Pixabay Content
 - v0.4 (29 Nov 2026): live data. Replays page with sign-in, Time Trial boards and Daily Challenges from the game's `diorama` function (game v8.42); every track baked, every car synced, themes and night boards, long stages scaled to fit.
 - v0.5 (30 Nov 2026): the game's real scenery on every track (scenery/), and the Display grid (Show / Telem / Delta / Sound per replay) on the wrist and the page.
 - v0.51 (30 Nov 2026): scenery textures at full size (the ground and road had been shrunk), Lines moved into the grid and dashed, page grid top right.
+- v0.53 (30 Nov 2026): the Replays menu in the game's leaderboard style: paper and ink look, filters (Board, Track type, Records, Light, Score), four buttons per track (Lap, Drift, Lap ☾, Drift ☾) each showing the record and its holder, greyed out where no record is set (needs a sign-in to know; signed out, all stay on).
 - `lib/sfx.js` is a copy of the game's `src/game/04_sound.js`: re-copy it when the game's sound changes.
 - Next: Pursuit replays (target and chaser from their own start points, catch marked on the slider); the Practice oval (no centreline spline in the game, needs its own base); choosing a replay from inside the headset.
