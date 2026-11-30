@@ -22,8 +22,11 @@ Real Slideways runs on a model-railway-style board, re-driven from their recordi
 - **Sound:** each car has the game's own engine and tyre synth (its engine note, gearbox and rev limit from its handling version, gearshift bangs), placed where the car is. Plays while the replay runs forward; silent when paused, rewinding or scrubbing.
 - **Telemetry** under each name tag: a steering wheel that turns with the steer input, and GAS, BRK and HB that light when pressed. Tags stack on screen instead of overlapping.
 - On a phone or PC: the same with a page slider and buttons.
-- **Trackside views** (phone / PC): **🎥 Views** puts pins on the board at every corner, on the inside of the bend: yellow at the entry (looking back at the cars coming in), red at the apex (looking across to the outside) and green at the exit (looking back to the apex). Tap a pin and the board goes life size with you standing there at eye height; drag to look round, mouse wheel zooms, ◀ ▶ steps through the spots in lap order, **⤢ Board** goes back. Corners are found from the centreline (tighter than 60 m radius, turning at least 26°), so new tracks get their spots automatically; a spot that would land on another stretch of road is dropped.
-- **Roof cam:** tap any car (or its name tag), on the board or from a trackside spot, to ride on its roof looking forward; drag to look round, ◀ ▶ changes car.
+- **Camera views** (phone / PC), buttons along the bottom: **⤢ Diorama**, **🚁 Follow**, **📷 Roof**, and **🎥 Views** for the corner pins.
+  - **Corner spots:** Views puts pins on the board at every corner, on the inside of the bend: yellow at the entry (looking back at the cars coming in), red at the apex (looking across to the outside), green at the exit (looking back to the apex). Tap one and the board goes life size with you standing there at eye height: drag to look round, pinch (or the mouse wheel) to zoom, ◀ ▶ for the next spot. Corners are found from the centreline (tighter than 60 m radius, turning at least 26°), so new tracks get spots automatically; a spot that would land on another stretch of road is dropped.
+  - **Follow:** tap a car (or its name tag, or its name in the Display box) for a drone camera that keeps its place relative to the car as it drives: drag to circle round it, pinch to zoom, ◀ ▶ changes car.
+  - **Roof:** tap the followed car again (or its name again) to ride on its roof; drag to look round, pinch to zoom.
+  - Tap the scenery in any view to go back to the diorama.
 
 ## Where the data comes from
 - **Tracks** (`tracks/<track>.json`, `tracks/index.json`): ground, road with its real width each side, run-off, scenery spots and the centreline with distance along the lap, baked from the game's test harness:
@@ -60,5 +63,6 @@ Gearshift bang: "Hit someting" by freesound_community (Pixabay), Pixabay Content
 - v0.53 (30 Nov 2026): the Replays menu in the game's leaderboard style: paper and ink look, filters (Board, Track type, Records, Light, Score), four buttons per track (Lap, Drift, Lap ☾, Drift ☾) each showing the record and its holder, greyed out where no record is set (needs a sign-in to know; signed out, all stay on).
 - v0.54 (30 Nov 2026): trackside views: corner entry / apex / exit camera spots on every track, and a roof cam on any car you tap (phone / PC; not in the headset yet).
 - v0.55 (30 Nov 2026): Views pins now show on the board (they were drawn 180 times too small).
+- v0.56 (30 Nov 2026): pinch zoom at the corner spots and on the roof; tapping a car now follows it like a drone, tapping it again goes to its roof, tapping the scenery goes back to the diorama; Diorama / Follow / Roof buttons; names in the Display box pick the car.
 - `lib/sfx.js` is a copy of the game's `src/game/04_sound.js`: re-copy it when the game's sound changes.
 - Next: Pursuit replays (target and chaser from their own start points, catch marked on the slider); the Practice oval (no centreline spline in the game, needs its own base); choosing a replay from inside the headset.
