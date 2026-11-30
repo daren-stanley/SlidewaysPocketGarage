@@ -19,13 +19,13 @@
   #ctl .xr { background: #e8402f; }
   #ctl [hidden] { display: none; }
   #side { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
-  #disp { pointer-events: auto; display: grid; gap: 8px 10px; align-items: center; justify-items: center; background: rgba(16,19,28,.9); border-radius: 14px; padding: 10px 14px; }
+  #disp { pointer-events: auto; display: grid; gap: 4px 5px; align-items: center; justify-items: center; background: rgba(16,19,28,.9); border-radius: 8px; padding: 5px 7px; }
   #disp[hidden] { display: none; }
-  #disp .dh { font: 800 13px system-ui, sans-serif; white-space: nowrap; display: flex; align-items: center; gap: 5px; }
-  #disp .dh i { width: 11px; height: 11px; border-radius: 50%; display: inline-block; }
+  #disp .dh { font: 800 10px system-ui, sans-serif; white-space: nowrap; display: flex; align-items: center; gap: 3px; }
+  #disp .dh i { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
   #disp button { border: 0; color: #f3f1ea; cursor: pointer; }
-  #disp .dl { font: 800 13px system-ui, sans-serif; padding: 7px 10px; border-radius: 9px; background: #2b3142; justify-self: stretch; }
-  #disp .db { width: 28px; height: 28px; padding: 0; border-radius: 50%; background: #4a5064; }
+  #disp .dl { font: 800 10px system-ui, sans-serif; padding: 4px 6px; border-radius: 6px; background: #2b3142; justify-self: stretch; }
+  #disp .db { width: 14px; height: 14px; padding: 0; border-radius: 50%; background: #4a5064; }
   #disp .db.on { background: #4cc35a; }
   #slide { display: flex; align-items: center; gap: 10px; font: 700 13px ui-monospace, monospace; }
   #slide input { flex: 1; accent-color: #e8402f; }
@@ -61,7 +61,7 @@ import { loadCar, buildCar, toonMat } from './lib/car.js';
 import { makeSfx, gearTops, BANG_B64 } from './lib/sfx.js';
 import { loadScenery } from './lib/scenery.js';
 
-const VERSION = 'v0.51';
+const VERSION = 'v0.52';
 const $ = (id) => document.getElementById(id);
 const SIZES = [{ k: 1 / 180, label: 'TABLE', name: 'Table 1:180' }, { k: 1 / 80, label: 'FLOOR', name: 'Floor 1:80' }];
 const SPEEDS = [0.25, 0.5, 1, 2, 4];
@@ -699,8 +699,8 @@ $('bDisp').onclick = () => { pageDisp = !pageDisp; $('disp').hidden = !pageDisp;
 $('disp').hidden = false;
 function drawDispHTML() {
   if (!pageDisp) return;
-  const el = $('disp'); el.style.gridTemplateColumns = 'auto repeat(' + NC + ', minmax(52px, 1fr))';
-  el.innerHTML = '<span></span>' + racers.map((P) => '<span class="dh"><i style="background:' + TAGC[P.i] + '"></i>' + shortName(P.r.name, 8) + '</span>').join('') +
+  const el = $('disp'); el.style.gridTemplateColumns = 'auto repeat(' + NC + ', minmax(30px, 1fr))';
+  el.innerHTML = '<span></span>' + racers.map((P) => '<span class="dh"><i style="background:' + TAGC[P.i] + '"></i>' + shortName(P.r.name, 6) + '</span>').join('') +
     DISP.map((o, r) => '<button class="dl" data-r="' + r + '" data-c="9">' + o.label + '</button>' + racers.map((P, c) => '<button class="db' + (P.d[o.key] ? ' on' : '') + '" data-r="' + r + '" data-c="' + c + '" aria-label="' + o.label + ' ' + P.r.name + '"></button>').join('')).join('');
 }
 $('disp').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) toggleDisp(+b.dataset.r, +b.dataset.c); });
