@@ -31,6 +31,19 @@
   #disp .db.on { background: #4cc35a; }
   #slide { display: flex; align-items: center; gap: 10px; font: 700 13px ui-monospace, monospace; }
   #slide input { flex: 1; accent-color: #e8402f; }
+  /* v0.6 in the game (embed): no VR or page links; compact on a phone */
+  .embed #ctl .pg, .embed #ctl .xr { display: none; }
+  .embed #bClose { background: #e8402f; }
+  @media (max-width: 600px), (max-height: 480px) {
+    #ctl { padding: 6px 8px 10px; gap: 6px; }
+    #row { gap: 5px; }
+    #ctl button, #ctl a { font-size: 12px; padding: 7px 8px; border-radius: 8px; }
+    #hud { padding: 8px 10px; }
+    #hud h1 { font-size: 16px; }
+    #board { font-size: 10px; padding: 4px 7px; }
+    #disp { gap: 4px 10px; }
+    #disp .dh { font-size: 9px; }
+  }
 </style>
 <script type="importmap">
 { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
@@ -45,6 +58,7 @@
   <div id="row">
     <button id="bMR" class="xr" hidden>Enter MR</button>
     <button id="bVR" class="xr" hidden>Enter VR</button>
+    <button id="bClose" hidden aria-label="Close and go back to the game">✕ Close</button>
     <button id="bRew">⏪ Rewind</button>
     <button id="bPlay">❚❚ Pause</button>
     <button id="bSpeed">1×</button>
@@ -56,10 +70,17 @@
     <button id="bPrev" hidden>◀</button>
     <button id="bNext" hidden>▶</button>
     <button id="bSnd">🔊 Sound</button>
-    <a href="replays.html">Replays</a>
-    <a href="index.html">Garage</a>
+    <a href="replays.html" class="pg">Replays</a>
+    <a href="index.html" class="pg">Garage</a>
   </div>
 </div>
+<script>
+// v0.6 in the game: wire Close in a plain script, so it works even if three.js or the data fail to load (the game removes this iframe)
+if (new URLSearchParams(location.search).get('embed') === '1' && window.parent !== window) {
+  const b = document.getElementById('bClose'); b.hidden = false; document.body.classList.add('embed');
+  b.onclick = () => window.parent.postMessage({ type: 'theatre:close' }, '*');
+}
+</script>
 <script type="module">
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -69,7 +90,10 @@ import { loadCar, buildCar, toonMat } from './lib/car.js';
 import { makeSfx, gearTops, BANG_B64 } from './lib/sfx.js';
 import { loadScenery } from './lib/scenery.js';
 
-const VERSION = 'v0.56';
+const VERSION = 'v0.6';
+// v0.6 in-game mode (?embed=1): Slideways opens this page full screen in an iframe; no VR, a close button, sign-in handed over by the game
+const EMBED = new URLSearchParams(location.search).get('embed') === '1' && window.parent !== window;
+if (EMBED) document.body.classList.add('embed');
 const $ = (id) => document.getElementById(id);
 const SIZES = [{ k: 1 / 180, label: 'TABLE', name: 'Table 1:180' }, { k: 1 / 80, label: 'FLOOR', name: 'Floor 1:80' }];
 const SPEEDS = [0.25, 0.5, 1, 2, 4];
@@ -95,14 +119,16 @@ table.position.y = 0.36; table.visible = false; scene.add(table);
 
 /* ---------- data ---------- */
 // ?track=touge (the offline demo in replays/), or ?track=..&key=..&measure=lap|drift&scope=board|daily[&day=YYYY-MM-DD][&night=1] for live runs
-const QS = new URLSearchParams(location.search), TRACK = QS.get('track') || 'touge', LIVE = QS.has('scope');
+const QS = new URLSearchParams(location.search), LIVE = QS.has('scope');
+// the game passes only the board key (touge, touge_night, cr2_up...): find this page's track for it
+const TRACK = QS.get('track') || (QS.get('key') ? ((await (await fetch('tracks/index.json')).json()).find((t) => t.key === QS.get('key').replace(/_night$/, '')) || {}).track : null) || 'touge';
 const B = await (await fetch('tracks/' + TRACK + '.json')).json();
 let D;
 if (LIVE) {
   setMsg('Fetching the runs…');
   const { dioramaCall } = await import('./lib/online.js');
   D = await dioramaCall({ scope: QS.get('scope'), key: QS.get('key'), measure: QS.get('measure') || 'lap', day: QS.get('day') || undefined });
-  if (!D || !D.ok || !D.runs || !D.runs.length) { setMsg(D && D.error === 'signed_out' ? 'Sign in first (Replays page).' : D && D.error === 'enter_first' ? "Drive today's Daily first: today's replays open once you've entered." : 'No runs to show (' + ((D && D.error) || 'no reply') + ').'); throw new Error('no runs'); }
+  if (!D || !D.ok || !D.runs || !D.runs.length) { setMsg(D && D.error === 'signed_out' ? (EMBED ? 'Go online in the game first (Sync on the Leaderboard).' : 'Sign in first (Replays page).') : D && D.error === 'enter_first' ? "Drive today's Daily first: today's replays open once you've entered." : 'No runs to show (' + ((D && D.error) || 'no reply') + ').'); throw new Error('no runs'); }
 } else D = await (await fetch('replays/' + TRACK + '.json')).json();
 const NIGHT = /_night$/.test(D.key || '');
 const R = { title: (D.title || B.title) + (D.measure === 'drift' ? ' · drift' : ''), runs: D.runs, hz: 30, line: B.line, grid: B.grid, trees: B.trees, start: B.start, W: B.W, len: B.len };
@@ -719,7 +745,7 @@ function syncView() {
   if (m === 'spot') setMsg(SPOTS[view.spot].label + ' · drag to look round, pinch to zoom, ◀ ▶ next spot. Tap a car to follow it, the scenery for the diorama.');
   else if (m === 'follow') setMsg('Following ' + nm + ' · drag to circle it, pinch to zoom, ◀ ▶ changes car. Tap it again for the roof cam, the scenery for the diorama.');
   else if (m === 'roof') setMsg('Roof cam: ' + nm + ' · drag to look round, pinch to zoom, ◀ ▶ changes car. Tap the scenery for the diorama.');
-  else setMsg(viewsOn ? (SPOTS.length ? 'Tap a pin to stand there (yellow corner entry, red apex, green exit), or tap a car to follow it.' : 'No corners found on this track. Tap a car to follow it.') : R.title + '. Drag to look round, tap a car to follow it. On the Quest, press Enter MR.');
+  else setMsg(viewsOn ? (SPOTS.length ? 'Tap a pin to stand there (yellow corner entry, red apex, green exit), or tap a car to follow it.' : 'No corners found on this track. Tap a car to follow it.') : R.title + '. Drag to look round, tap a car to follow it.' + (EMBED ? '' : ' On the Quest, press Enter MR.'));
   drawDispHTML();
 }
 $('bViews').onclick = () => { exitView(); viewsOn = !viewsOn; sizePins(); pins.visible = viewsOn; syncView(); };
@@ -846,7 +872,7 @@ function drawDispHTML() {
 }
 $('disp').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.car) pickCar(+b.dataset.car); else toggleDisp(+b.dataset.r, +b.dataset.c); });
 $('bMR').onclick = () => startXR('mr'); $('bVR').onclick = () => startXR('vr');
-if (navigator.xr) {
+if (navigator.xr && !EMBED) {
   navigator.xr.isSessionSupported('immersive-ar').then((ok) => $('bMR').hidden = !ok).catch(() => {});
   navigator.xr.isSessionSupported('immersive-vr').then((ok) => $('bVR').hidden = !ok).catch(() => {});
 }
