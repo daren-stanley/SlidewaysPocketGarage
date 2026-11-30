@@ -22,6 +22,8 @@ Real Slideways runs on a model-railway-style board, re-driven from their recordi
 - **Sound:** each car has the game's own engine and tyre synth (its engine note, gearbox and rev limit from its handling version, gearshift bangs), placed where the car is. Plays while the replay runs forward; silent when paused, rewinding or scrubbing.
 - **Telemetry** under each name tag: a steering wheel that turns with the steer input, and GAS, BRK and HB that light when pressed. Tags stack on screen instead of overlapping.
 - On a phone or PC: the same with a page slider and buttons.
+- **Trackside views** (phone / PC): **🎥 Views** puts pins on the board at every corner, on the inside of the bend: yellow at the entry (looking back at the cars coming in), red at the apex (looking across to the outside) and green at the exit (looking back to the apex). Tap a pin and the board goes life size with you standing there at eye height; drag to look round, mouse wheel zooms, ◀ ▶ steps through the spots in lap order, **⤢ Board** goes back. Corners are found from the centreline (tighter than 60 m radius, turning at least 26°), so new tracks get their spots automatically; a spot that would land on another stretch of road is dropped.
+- **Roof cam:** tap any car (or its name tag), on the board or from a trackside spot, to ride on its roof looking forward; drag to look round, ◀ ▶ changes car.
 
 ## Where the data comes from
 - **Tracks** (`tracks/<track>.json`, `tracks/index.json`): ground, road with its real width each side, run-off, scenery spots and the centreline with distance along the lap, baked from the game's test harness:
@@ -56,5 +58,6 @@ Gearshift bang: "Hit someting" by freesound_community (Pixabay), Pixabay Content
 - v0.5 (30 Nov 2026): the game's real scenery on every track (scenery/), and the Display grid (Show / Telem / Delta / Sound per replay) on the wrist and the page.
 - v0.51 (30 Nov 2026): scenery textures at full size (the ground and road had been shrunk), Lines moved into the grid and dashed, page grid top right.
 - v0.53 (30 Nov 2026): the Replays menu in the game's leaderboard style: paper and ink look, filters (Board, Track type, Records, Light, Score), four buttons per track (Lap, Drift, Lap ☾, Drift ☾) each showing the record and its holder, greyed out where no record is set (needs a sign-in to know; signed out, all stay on).
+- v0.54 (30 Nov 2026): trackside views: corner entry / apex / exit camera spots on every track, and a roof cam on any car you tap (phone / PC; not in the headset yet).
 - `lib/sfx.js` is a copy of the game's `src/game/04_sound.js`: re-copy it when the game's sound changes.
 - Next: Pursuit replays (target and chaser from their own start points, catch marked on the slider); the Practice oval (no centreline spline in the game, needs its own base); choosing a replay from inside the headset.

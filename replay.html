@@ -47,6 +47,10 @@
     <button id="bPlay">❚❚ Pause</button>
     <button id="bSpeed">1×</button>
     <button id="bDisp">▦ Display</button>
+    <button id="bViews">🎥 Views</button>
+    <button id="bPrev" hidden>◀</button>
+    <button id="bNext" hidden>▶</button>
+    <button id="bBoard" hidden>⤢ Board</button>
     <button id="bSnd">🔊 Sound</button>
     <a href="replays.html">Replays</a>
     <a href="index.html">Garage</a>
@@ -61,7 +65,7 @@ import { loadCar, buildCar, toonMat } from './lib/car.js';
 import { makeSfx, gearTops, BANG_B64 } from './lib/sfx.js';
 import { loadScenery } from './lib/scenery.js';
 
-const VERSION = 'v0.52';
+const VERSION = 'v0.54';
 const $ = (id) => document.getElementById(id);
 const SIZES = [{ k: 1 / 180, label: 'TABLE', name: 'Table 1:180' }, { k: 1 / 80, label: 'FLOOR', name: 'Floor 1:80' }];
 const SPEEDS = [0.25, 0.5, 1, 2, 4];
@@ -422,8 +426,8 @@ const place = { sizeIdx: 0, k: SIZES[0].k, kTo: SIZES[0].k };
 let tagLift = 9;
 function applyScale() {
   dio.scale.setScalar(place.k);
-  const tw = 0.075 / place.k;   // name tags stay about 7.5 cm wide whatever the size
-  tagLift = Math.max(6, 0.04 / place.k);
+  const tw = place.life ? 2.6 : 0.075 / place.k;   // name tags stay about 7.5 cm wide whatever the size (2.6 m in a trackside view)
+  tagLift = place.life ? 2.4 : Math.max(6, 0.04 / place.k);
   racers.forEach((P) => P.tag.scale.set(tw, tw * (P.tagH || 128) / TAG_W, 1));
   audioScale();
 }
@@ -499,7 +503,7 @@ function panelHit(uv) {
 function sliderT(uv) { const x = uv.x * PW; return T0 + (T1 - T0) * Math.max(0, Math.min(1, (x - SL.x - 22) / (SL.w - 44))); }
 // display: apply a replay's switches to what the diorama shows
 function applyDisp(P) {
-  const sh = P.d.show; P.car.root.visible = sh; P.tag.visible = sh; P.line.visible = sh && P.d.lines; markU.uHid.value[P.i] = sh ? 0 : 1;
+  const sh = P.d.show; P.car.root.visible = sh; P.tag.visible = sh && !(view.mode === 'roof' && P.i === view.car); P.line.visible = sh && P.d.lines; markU.uHid.value[P.i] = sh ? 0 : 1;
   if (P.d.delta) P.dl = deltaOf(P); P.tkey = '';   // redraw the tag next frame
 }
 function toggleDisp(r, c) {
@@ -574,13 +578,13 @@ function onPress(inp, squeeze) {
 function handYaw(inp) { const q = isHand(inp) && inp.hand.joints['wrist'] ? inp.hand.joints['wrist'].getWorldQuaternion(new THREE.Quaternion()) : inp.grip.getWorldQuaternion(new THREE.Quaternion()); return new THREE.Euler().setFromQuaternion(q, 'YXZ').y; }
 function headPose() { const cam = renderer.xr.isPresenting ? renderer.xr.getCamera() : camera; const p = cam.getWorldPosition(new THREE.Vector3()), d = new THREE.Vector3(); cam.getWorldDirection(d); d.y = 0; if (d.lengthSq() < 1e-6) d.set(0, 0, -1); d.normalize(); return { p, d }; }
 async function startXR(kind) {
-  audioInit();
+  audioInit(); exitView();
   try {
     const s = await navigator.xr.requestSession(kind === 'mr' ? 'immersive-ar' : 'immersive-vr', { requiredFeatures: ['local-floor'], optionalFeatures: ['hand-tracking', 'hit-test'] });
     renderer.xr.setReferenceSpaceType('local-floor'); await renderer.xr.setSession(s);
-    st.xr = kind; st.needsStart = true; scene.background = kind === 'mr' ? null : BG; room.visible = kind === 'vr'; table.visible = kind === 'vr';
+    st.xr = kind; st.needsStart = true; pins.visible = false; scene.background = kind === 'mr' ? null : BG; room.visible = kind === 'vr'; table.visible = kind === 'vr';
     inputs.forEach((inp) => { inp.cmodel.visible = kind === 'vr'; inp.hmodel.visible = kind === 'vr'; });
-    s.addEventListener('end', () => { st.xr = null; scene.background = BG; room.visible = true; table.visible = false; pmesh.visible = false; inputs.forEach((x) => x.reticle.visible = false); previewPose(); });
+    s.addEventListener('end', () => { st.xr = null; pins.visible = viewsOn; scene.background = BG; room.visible = true; table.visible = false; pmesh.visible = false; inputs.forEach((x) => x.reticle.visible = false); previewPose(); });
     inputs.forEach(requestHitTest);
   } catch (e) { setMsg('Could not start ' + kind.toUpperCase() + ': ' + e.message); }
 }
@@ -610,6 +614,109 @@ function layoutTags() {
   L.forEach((o, k) => { let y = o.y;
     for (let j = 0; j < k; j++) { const u = L[j]; if (Math.abs(u.x - o.x) < (u.wN + o.wN) / 2 && y < u.top + 0.08 * o.hN && y + o.hN > u.y) y = u.top + 0.08 * o.hN; }
     o.top = y + o.hN; o.P.tag.center.y = 0.5 - (y - o.y) / o.hN; });
+}
+
+/* ---------- trackside views (phone / PC): camera spots on the inside of each corner at entry, apex and exit, and a roof
+   camera on any car you tap. The board goes life size around you; drag to look round from there ---------- */
+const SPOTS = (() => {
+  const L = B.line, n = L.length, ix = (i) => CLOSED ? ((i % n) + n) % n : Math.max(0, Math.min(n - 1, i)), at = (i) => L[ix(i)];
+  const sp = (CLOSED ? B.len : L[n - 1][4]) / (CLOSED ? n : n - 1);   // metres between centreline points
+  const wrapA = (a) => { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; };
+  const hd = L.map((p, i) => { const a = at(i - 2), b = at(i + 2); return Math.atan2(b[1] - a[1], b[0] - a[0]); });
+  // curvature over about 12 m; a corner is a run tighter than 60 m radius (gaps under 10 m bridged) turning at least 26 degrees
+  const m = Math.max(2, Math.round(6 / sp)), K = L.map((p, i) => { const a = ix(i - m), b = ix(i + m); return wrapA(hd[b] - hd[a]) / ((((b - a) % n + n) % n || 1) * sp); });
+  const sgn = (v) => Math.abs(v) < 1 / 60 ? 0 : Math.sign(v);
+  let o = 0; if (CLOSED) { while (o < n && sgn(K[o])) o++; if (o === n) o = 0; }   // start on a straight so no corner is split
+  const runs = []; let cur = null;
+  for (let q = 0; q < n; q++) { const i = o + q, s = sgn(K[ix(i)]);
+    if (s && cur && cur.s === s && (i - cur.b) * sp < 10) cur.b = i; else if (s) { cur = { s, a: i, b: i }; runs.push(cur); } }
+  const C = [];
+  for (const r of runs) { let turn = 0, ap = r.a; for (let i = r.a; i <= r.b; i++) { turn += K[ix(i)] * sp; if (Math.abs(K[ix(i)]) > Math.abs(K[ix(ap)])) ap = i; }
+    if (Math.abs(turn) >= 0.45) C.push({ s: r.s, a: r.a, b: r.b, ap }); }
+  C.sort((p, q) => ix(p.a) - ix(q.a));
+  const out = [], step = (d) => Math.round(d / sp);
+  // eye height on the inside of the bend: past the road edge, into the run-off; looks at what's worth watching from there
+  const eye = (i, side) => { const p = at(i), h = hd[ix(i)], nx = -Math.sin(h) * side, nz = Math.cos(h) * side, half = (side > 0 ? p[5] : p[6]) || W2, off = half + Math.max(1.5, Math.min(4, p[3] * 0.6));
+    const x = p[0] + nx * off, z = p[1] + nz * off; return new THREE.Vector3(x, Math.max(p[2], gridY(x, z)) + 1.6, z); };
+  const road = (i, side = 0) => { const p = at(i), h = hd[ix(i)], half = side ? ((side > 0 ? p[5] : p[6]) || W2) * side : 0; return new THREE.Vector3(p[0] - Math.sin(h) * half, p[2] + 0.6, p[1] + Math.cos(h) * half); };
+  C.forEach((c, k) => {
+    const name = 'T' + (k + 1), ent = c.a - step(8), ex = c.b + step(8);
+    out.push({ name, kind: 'entry', label: name + ' entry', pos: eye(ent, c.s), look: road(ent - step(30)) },   // watch them come in
+      { name, kind: 'apex', label: name + ' apex', pos: eye(c.ap, c.s), look: road(c.ap, -c.s) },              // across to the outside
+      { name, kind: 'exit', label: name + ' exit', pos: eye(ex, c.s), look: road(c.ap) });                      // back to the apex
+  });
+  // drop a spot that would stand on another stretch of road (switchbacks); under a bridge is fine
+  return out.filter((S) => !L.some((p) => Math.hypot(p[0] - S.pos.x, p[1] - S.pos.z) < Math.max(p[5], p[6]) + 0.5 && Math.abs(p[2] + 1.6 - S.pos.y) < 4));
+})();
+// pins on the board for each spot (Views button); constant size on screen, tap one to go there
+const PINC = { entry: '#e8b923', apex: '#e8402f', exit: '#4cc35a' };
+const pins = new THREE.Group(); pins.visible = false; world.add(pins);
+SPOTS.forEach((S, k) => {
+  const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d');
+  g.fillStyle = 'rgba(16,19,28,.85)'; g.beginPath(); g.arc(32, 32, 30, 0, 7); g.fill();
+  g.fillStyle = PINC[S.kind]; g.beginPath(); g.arc(32, 32, 25, 0, 7); g.fill();
+  g.fillStyle = '#10131c'; g.font = '900 ' + (S.name.length > 3 ? 21 : 25) + 'px system-ui'; g.textAlign = 'center'; g.fillText(S.name.slice(1), 32, 33);
+  g.font = '900 13px system-ui'; g.fillText(S.kind === 'entry' ? 'IN' : S.kind === 'apex' ? 'APEX' : 'OUT', 32, 48);
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthTest: false, transparent: true, sizeAttenuation: false }));
+  s.scale.set(0.055, 0.055, 1); s.position.copy(S.pos); s.renderOrder = 40; s.userData.spot = k; pins.add(s);
+});
+for (const P of racers) { P.car.root.updateMatrixWorld(true); const b = new THREE.Box3().setFromObject(P.car.root), y0 = P.car.root.getWorldPosition(new THREE.Vector3()).y;
+  P.roofH = Math.max(1, (b.max.y - y0) / place.k); }
+const view = { mode: 'board', spot: 0, car: 0, yaw: 0, pitch: 0, look: { on: false } };
+function enterLife() {
+  if (view.mode !== 'board') return;
+  place.life = true; place.k = 1; dio.position.set(0, 0, 0); dio.rotation.set(0, 0, 0); applyScale(); dio.updateMatrixWorld(true);
+  orbit.enabled = false; room.visible = false; pins.visible = false; camera.near = 0.1; camera.far = 5000; camera.fov = 60; camera.updateProjectionMatrix();
+}
+function goSpot(k) {
+  if (!SPOTS.length) return; enterLife(); view.mode = 'spot'; view.spot = (k + SPOTS.length) % SPOTS.length;
+  const S = SPOTS[view.spot], p = world.localToWorld(S.pos.clone()), d = world.localToWorld(S.look.clone()).sub(p);
+  camera.position.copy(p); view.yaw = Math.atan2(-d.x, -d.z); view.pitch = Math.atan2(d.y, Math.hypot(d.x, d.z));
+  racers.forEach((P) => P.tag.visible = P.d.show); syncView();
+}
+function goRoof(c) {
+  enterLife(); view.mode = 'roof'; view.car = (c + racers.length) % racers.length; view.yaw = 0; view.pitch = -0.12;
+  racers.forEach((P) => P.tag.visible = P.d.show && P.i !== view.car); syncView();
+}
+function exitView() {
+  if (view.mode === 'board') return; view.mode = 'board'; place.life = false;
+  orbit.enabled = true; room.visible = true; camera.near = 0.01; camera.far = 100; camera.fov = 50; camera.updateProjectionMatrix();
+  racers.forEach((P) => P.tag.visible = P.d.show); previewPose(); pins.visible = viewsOn; syncView();
+}
+const _cp = new THREE.Vector3();
+function viewCam() {   // each frame in a trackside view: the camera's place, then where you've turned it
+  if (view.mode === 'roof') { const C = racers[view.car].car, th = -C.root.rotation.y;
+    C.root.getWorldPosition(_cp); camera.position.set(_cp.x - Math.cos(th) * 0.25, _cp.y + racers[view.car].roofH + 0.12, _cp.z - Math.sin(th) * 0.25);
+    camera.rotation.set(view.pitch, Math.atan2(-Math.cos(th), -Math.sin(th)) + view.yaw, 0, 'YXZ'); }
+  else camera.rotation.set(view.pitch, view.yaw, 0, 'YXZ');
+}
+let viewsOn = false;
+function syncView() {
+  const life = view.mode !== 'board';
+  $('bPrev').hidden = $('bNext').hidden = $('bBoard').hidden = !life; $('bViews').hidden = life; $('bViews').classList.toggle('on', viewsOn);
+  if (view.mode === 'spot') setMsg(SPOTS[view.spot].label + ' · drag to look round, tap a car to ride on its roof.');
+  else if (view.mode === 'roof') setMsg('Roof cam: ' + racers[view.car].r.name + ' · drag to look round, ◀ ▶ changes car.');
+  else setMsg(viewsOn ? (SPOTS.length ? 'Tap a pin to stand there (yellow corner entry, red apex, green exit), or tap a car for its roof cam.' : 'No corners found on this track. Tap a car for its roof cam.') : R.title + '. Drag to look round, tap a car for its roof cam. On the Quest, press Enter MR.');
+}
+$('bViews').onclick = () => { viewsOn = !viewsOn; pins.visible = viewsOn; syncView(); };
+$('bBoard').onclick = exitView;
+$('bPrev').onclick = () => view.mode === 'roof' ? goRoof(view.car - 1) : goSpot(view.spot - 1);
+$('bNext').onclick = () => view.mode === 'roof' ? goRoof(view.car + 1) : goSpot(view.spot + 1);
+{ // drag looks round in a view; a tap picks a pin or a car
+  const cv = renderer.domElement, pick = new THREE.Raycaster(), ndc = new THREE.Vector2(), L = view.look;
+  cv.addEventListener('pointerdown', (e) => { L.on = true; L.id = e.pointerId; L.x0 = L.x = e.clientX; L.y0 = L.y = e.clientY; L.t0 = performance.now(); });
+  cv.addEventListener('pointermove', (e) => { if (!L.on || e.pointerId !== L.id) return;
+    if (view.mode !== 'board') { view.yaw += (e.clientX - L.x) * 0.005; view.pitch = Math.max(-1.35, Math.min(1.35, view.pitch + (e.clientY - L.y) * 0.005)); }
+    L.x = e.clientX; L.y = e.clientY; });
+  cv.addEventListener('pointerup', (e) => { if (!L.on || e.pointerId !== L.id) return; L.on = false;
+    if (Math.hypot(e.clientX - L.x0, e.clientY - L.y0) > 8 || performance.now() - L.t0 > 450 || renderer.xr.isPresenting) return;
+    ndc.set(e.clientX / innerWidth * 2 - 1, -e.clientY / innerHeight * 2 + 1); pick.setFromCamera(ndc, camera);
+    if (pins.visible) { const h = pick.intersectObjects(pins.children, false)[0]; if (h) return goSpot(h.object.userData.spot); }
+    // a car or its name tag (the tag is the easier target when the board is table size)
+    const live = racers.filter((P) => P.d.show && !(view.mode === 'roof' && P.i === view.car)), objs = live.flatMap((P) => [P.car.root, P.tag]), h = pick.intersectObjects(objs, true)[0];
+    if (h) { let o = h.object; while (o && !objs.includes(o)) o = o.parent; const P = live.find((Q) => Q.car.root === o || Q.tag === o); if (P) goRoof(P.i); } });
+  cv.addEventListener('pointercancel', () => L.on = false);
+  cv.addEventListener('wheel', (e) => { if (view.mode === 'board') return; camera.fov = Math.max(25, Math.min(80, camera.fov + e.deltaY * 0.03)); camera.updateProjectionMatrix(); }, { passive: true });
 }
 
 /* ---------- per frame ---------- */
@@ -650,7 +757,7 @@ renderer.setAnimationLoop((now, frame) => {
   audioTick();
   boardT -= dt;
   if (boardT <= 0) { boardT = 0.1; updateBoards(); }
-  if (!renderer.xr.isPresenting) orbit.update();
+  if (!renderer.xr.isPresenting) { if (view.mode === 'board') orbit.update(); else viewCam(); }
   layoutTags();
   renderer.render(scene, camera);
 });
@@ -712,8 +819,8 @@ if (navigator.xr) {
 addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
 camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
 syncButtons(); drawPanel(); drawDispHTML(); updateBoards();
-setMsg(R.title + '. Drag to look round. On the Quest, press Enter MR.');
-window.RP = { pb, racers, dio, place, setSize, pressBtn, T0, T1, camera, orbit, AU, markU, DISP, drawPanel, pc, pmesh, panelHit };   // test hook
+syncView();
+window.RP = { SPOTS, view, goSpot, goRoof, exitView, pins, pb, racers, dio, place, setSize, pressBtn, T0, T1, camera, orbit, AU, markU, DISP, drawPanel, pc, pmesh, panelHit };   // test hook
 console.log('Replay diorama ' + VERSION);
 </script>
 </body>
