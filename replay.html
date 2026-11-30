@@ -65,7 +65,7 @@ import { loadCar, buildCar, toonMat } from './lib/car.js';
 import { makeSfx, gearTops, BANG_B64 } from './lib/sfx.js';
 import { loadScenery } from './lib/scenery.js';
 
-const VERSION = 'v0.54';
+const VERSION = 'v0.55';
 const $ = (id) => document.getElementById(id);
 const SIZES = [{ k: 1 / 180, label: 'TABLE', name: 'Table 1:180' }, { k: 1 / 80, label: 'FLOOR', name: 'Floor 1:80' }];
 const SPEEDS = [0.25, 0.5, 1, 2, 4];
@@ -584,7 +584,7 @@ async function startXR(kind) {
     renderer.xr.setReferenceSpaceType('local-floor'); await renderer.xr.setSession(s);
     st.xr = kind; st.needsStart = true; pins.visible = false; scene.background = kind === 'mr' ? null : BG; room.visible = kind === 'vr'; table.visible = kind === 'vr';
     inputs.forEach((inp) => { inp.cmodel.visible = kind === 'vr'; inp.hmodel.visible = kind === 'vr'; });
-    s.addEventListener('end', () => { st.xr = null; pins.visible = viewsOn; scene.background = BG; room.visible = true; table.visible = false; pmesh.visible = false; inputs.forEach((x) => x.reticle.visible = false); previewPose(); });
+    s.addEventListener('end', () => { st.xr = null; pins.visible = viewsOn; setTimeout(sizePins); scene.background = BG; room.visible = true; table.visible = false; pmesh.visible = false; inputs.forEach((x) => x.reticle.visible = false); previewPose(); });
     inputs.forEach(requestHitTest);
   } catch (e) { setMsg('Could not start ' + kind.toUpperCase() + ': ' + e.message); }
 }
@@ -651,6 +651,8 @@ const SPOTS = (() => {
 // pins on the board for each spot (Views button); constant size on screen, tap one to go there
 const PINC = { entry: '#e8b923', apex: '#e8402f', exit: '#4cc35a' };
 const pins = new THREE.Group(); pins.visible = false; world.add(pins);
+// a fixed-size sprite still shrinks with its parents' scale, and the board is scaled to 1:180, so undo that here
+const PIN = 0.055, sizePins = () => pins.children.forEach((s) => s.scale.setScalar(PIN / place.k));
 SPOTS.forEach((S, k) => {
   const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d');
   g.fillStyle = 'rgba(16,19,28,.85)'; g.beginPath(); g.arc(32, 32, 30, 0, 7); g.fill();
@@ -658,7 +660,7 @@ SPOTS.forEach((S, k) => {
   g.fillStyle = '#10131c'; g.font = '900 ' + (S.name.length > 3 ? 21 : 25) + 'px system-ui'; g.textAlign = 'center'; g.fillText(S.name.slice(1), 32, 33);
   g.font = '900 13px system-ui'; g.fillText(S.kind === 'entry' ? 'IN' : S.kind === 'apex' ? 'APEX' : 'OUT', 32, 48);
   const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthTest: false, transparent: true, sizeAttenuation: false }));
-  s.scale.set(0.055, 0.055, 1); s.position.copy(S.pos); s.renderOrder = 40; s.userData.spot = k; pins.add(s);
+  s.position.copy(S.pos); s.renderOrder = 40; s.userData.spot = k; pins.add(s);
 });
 for (const P of racers) { P.car.root.updateMatrixWorld(true); const b = new THREE.Box3().setFromObject(P.car.root), y0 = P.car.root.getWorldPosition(new THREE.Vector3()).y;
   P.roofH = Math.max(1, (b.max.y - y0) / place.k); }
@@ -681,7 +683,7 @@ function goRoof(c) {
 function exitView() {
   if (view.mode === 'board') return; view.mode = 'board'; place.life = false;
   orbit.enabled = true; room.visible = true; camera.near = 0.01; camera.far = 100; camera.fov = 50; camera.updateProjectionMatrix();
-  racers.forEach((P) => P.tag.visible = P.d.show); previewPose(); pins.visible = viewsOn; syncView();
+  racers.forEach((P) => P.tag.visible = P.d.show); previewPose(); sizePins(); pins.visible = viewsOn; syncView();
 }
 const _cp = new THREE.Vector3();
 function viewCam() {   // each frame in a trackside view: the camera's place, then where you've turned it
@@ -698,7 +700,7 @@ function syncView() {
   else if (view.mode === 'roof') setMsg('Roof cam: ' + racers[view.car].r.name + ' · drag to look round, ◀ ▶ changes car.');
   else setMsg(viewsOn ? (SPOTS.length ? 'Tap a pin to stand there (yellow corner entry, red apex, green exit), or tap a car for its roof cam.' : 'No corners found on this track. Tap a car for its roof cam.') : R.title + '. Drag to look round, tap a car for its roof cam. On the Quest, press Enter MR.');
 }
-$('bViews').onclick = () => { viewsOn = !viewsOn; pins.visible = viewsOn; syncView(); };
+$('bViews').onclick = () => { viewsOn = !viewsOn; sizePins(); pins.visible = viewsOn; syncView(); };
 $('bBoard').onclick = exitView;
 $('bPrev').onclick = () => view.mode === 'roof' ? goRoof(view.car - 1) : goSpot(view.spot - 1);
 $('bNext').onclick = () => view.mode === 'roof' ? goRoof(view.car + 1) : goSpot(view.spot + 1);

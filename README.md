@@ -59,5 +59,6 @@ Gearshift bang: "Hit someting" by freesound_community (Pixabay), Pixabay Content
 - v0.51 (30 Nov 2026): scenery textures at full size (the ground and road had been shrunk), Lines moved into the grid and dashed, page grid top right.
 - v0.53 (30 Nov 2026): the Replays menu in the game's leaderboard style: paper and ink look, filters (Board, Track type, Records, Light, Score), four buttons per track (Lap, Drift, Lap ☾, Drift ☾) each showing the record and its holder, greyed out where no record is set (needs a sign-in to know; signed out, all stay on).
 - v0.54 (30 Nov 2026): trackside views: corner entry / apex / exit camera spots on every track, and a roof cam on any car you tap (phone / PC; not in the headset yet).
+- v0.55 (30 Nov 2026): Views pins now show on the board (they were drawn 180 times too small).
 - `lib/sfx.js` is a copy of the game's `src/game/04_sound.js`: re-copy it when the game's sound changes.
 - Next: Pursuit replays (target and chaser from their own start points, catch marked on the slider); the Practice oval (no centreline spline in the game, needs its own base); choosing a replay from inside the headset.
