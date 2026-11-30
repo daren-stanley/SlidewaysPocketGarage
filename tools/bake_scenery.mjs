@@ -11,7 +11,7 @@ const [SRC, ...want] = process.argv.slice(2);
 const NIGHT_KEY = { touge: 'tougeNight', forest: 'gfNight', ridge: 'rdgNight', pigeon: 'pgNight', oni: 'oniNight', midlake: 'mlNight', pandora: 'pdNight',
   cg2_up: 'cgNight', cg2_down: 'cgNight', sakura06: 'skNight', cr_up: 'crNight', cr_down: 'crNight', hr_up: 'hrNight', hr_down: 'hrNight' };
 const tracks = want.length ? want : JSON.parse(fs.readFileSync('tracks/index.json', 'utf8')).map((t) => t.track);
-const TEX_MAX = 256;
+const TEX_MAX = 2048;   // full size: some tracks paint the whole ground and road into one big texture
 
 let html = fs.readFileSync(path.join(SRC, 'game', 'drift-prototype.html'), 'utf8');
 { const i = html.indexOf('function updateCity'), e = html.indexOf('</script>', i), j = html.slice(0, e).lastIndexOf('})();');
@@ -28,7 +28,7 @@ function exportScene({ rect, texMax }) {
     const k = Math.min(1, texMax / Math.max(w0, h0)), c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w0 * k)); c.height = Math.max(1, Math.round(h0 * k));
     const g = c.getContext('2d'); if (im.data) { const id = new ImageData(new Uint8ClampedArray(im.data.buffer || im.data), w0, h0); const c0 = document.createElement('canvas'); c0.width = w0; c0.height = h0; c0.getContext('2d').putImageData(id, 0, 0); g.drawImage(c0, 0, 0, c.width, c.height); }
     else g.drawImage(im, 0, 0, c.width, c.height);
-    const id = texOut.length; texOut.push({ url: c.toDataURL('image/webp', 0.86), w: c.width, h: c.height, ws: t.wrapS === T.RepeatWrapping ? 1 : t.wrapS === T.MirroredRepeatWrapping ? 2 : 0, wt: t.wrapT === T.RepeatWrapping ? 1 : t.wrapT === T.MirroredRepeatWrapping ? 2 : 0, near: t.magFilter === T.NearestFilter ? 1 : 0, flip: t.flipY ? 1 : 0 });
+    const id = texOut.length; texOut.push({ url: c.toDataURL('image/webp', 0.9), w: c.width, h: c.height, ws: t.wrapS === T.RepeatWrapping ? 1 : t.wrapS === T.MirroredRepeatWrapping ? 2 : 0, wt: t.wrapT === T.RepeatWrapping ? 1 : t.wrapT === T.MirroredRepeatWrapping ? 2 : 0, near: t.magFilter === T.NearestFilter ? 1 : 0, flip: t.flipY ? 1 : 0 });
     texs.set(t.uuid, id); return id;
   }
   function sigOf(m) {

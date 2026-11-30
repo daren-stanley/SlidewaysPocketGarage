@@ -18,13 +18,15 @@
   #ctl button.on { background: #e8402f; }
   #ctl .xr { background: #e8402f; }
   #ctl [hidden] { display: none; }
-  #disp { align-self: center; display: grid; gap: 8px 10px; align-items: center; justify-items: center; background: rgba(16,19,28,.9); border-radius: 14px; padding: 10px 14px; }
+  #side { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+  #disp { pointer-events: auto; display: grid; gap: 8px 10px; align-items: center; justify-items: center; background: rgba(16,19,28,.9); border-radius: 14px; padding: 10px 14px; }
   #disp[hidden] { display: none; }
   #disp .dh { font: 800 13px system-ui, sans-serif; white-space: nowrap; display: flex; align-items: center; gap: 5px; }
   #disp .dh i { width: 11px; height: 11px; border-radius: 50%; display: inline-block; }
-  #ctl #disp .dl { font: 800 13px system-ui, sans-serif; padding: 7px 10px; border-radius: 9px; background: #2b3142; justify-self: stretch; }
-  #ctl #disp .db { width: 28px; height: 28px; padding: 0; border-radius: 50%; background: #4a5064; }
-  #ctl #disp .db.on { background: #4cc35a; }
+  #disp button { border: 0; color: #f3f1ea; cursor: pointer; }
+  #disp .dl { font: 800 13px system-ui, sans-serif; padding: 7px 10px; border-radius: 9px; background: #2b3142; justify-self: stretch; }
+  #disp .db { width: 28px; height: 28px; padding: 0; border-radius: 50%; background: #4a5064; }
+  #disp .db.on { background: #4cc35a; }
   #slide { display: flex; align-items: center; gap: 10px; font: 700 13px ui-monospace, monospace; }
   #slide input { flex: 1; accent-color: #e8402f; }
 </style>
@@ -34,10 +36,9 @@
 </script>
 </head>
 <body>
-<div id="hud"><div><h1>REPLAY <span>DIORAMA</span></h1><p id="msg">Loading…</p></div><div id="board"></div></div>
+<div id="hud"><div><h1>REPLAY <span>DIORAMA</span></h1><p id="msg">Loading…</p></div><div id="side"><div id="board"></div><div id="disp" hidden></div></div></div>
 <div id="ctl">
   <div id="credit" style="font-size:10px;opacity:.45;text-align:center"></div>
-  <div id="disp" hidden></div>
   <div id="slide"><span id="tNow">0.00</span><input id="tRange" type="range" min="0" max="1000" value="0" step="1"><span id="tEnd"></span></div>
   <div id="row">
     <button id="bMR" class="xr" hidden>Enter MR</button>
@@ -45,7 +46,6 @@
     <button id="bRew">⏪ Rewind</button>
     <button id="bPlay">❚❚ Pause</button>
     <button id="bSpeed">1×</button>
-    <button id="bLines">Lines</button>
     <button id="bDisp">▦ Display</button>
     <button id="bSnd">🔊 Sound</button>
     <a href="replays.html">Replays</a>
@@ -61,7 +61,7 @@ import { loadCar, buildCar, toonMat } from './lib/car.js';
 import { makeSfx, gearTops, BANG_B64 } from './lib/sfx.js';
 import { loadScenery } from './lib/scenery.js';
 
-const VERSION = 'v0.5';
+const VERSION = 'v0.51';
 const $ = (id) => document.getElementById(id);
 const SIZES = [{ k: 1 / 180, label: 'TABLE', name: 'Table 1:180' }, { k: 1 / 80, label: 'FLOOR', name: 'Floor 1:80' }];
 const SPEEDS = [0.25, 0.5, 1, 2, 4];
@@ -222,6 +222,7 @@ const DISP = [
   { key: 'telem', label: 'TELEM', on: true },   // steering wheel and pedals under the name
   { key: 'delta', label: 'DELTA', on: true },   // time gap to the fastest run, hovering above the name
   { key: 'sound', label: 'SOUND', on: true },   // this car's engine and tyres
+  { key: 'lines', label: 'LINES', on: false },  // the driver's line, dashed in their colour
 ];
 
 /* ---------- cars, name tags, racing lines, smoke ---------- */
@@ -267,7 +268,7 @@ const racers = R.runs.map((r, i) => {
   const n = r.x.length, lp = new Float32Array(n * 3);
   for (let k = 0; k < n; k++) lp.set([r.x[k], r.y[k] + 0.3 + i * 0.05, r.z[k]], k * 3);
   const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.BufferAttribute(lp, 3));
-  const line = new THREE.Line(lg, new THREE.LineBasicMaterial({ color: new THREE.Color(TAGC[i]) })); line.visible = false; world.add(line);
+  const line = new THREE.Line(lg, new THREE.LineDashedMaterial({ color: new THREE.Color(TAGC[i]), dashSize: 2.5, gapSize: 1.8 })); line.computeLineDistances(); line.visible = false; world.add(line);
   const P = { r, car, tag, tc, label: [String(i + 1), r.name], tkey: '', line, n, wr: CARS[r.car].spec.wheelRadius || 0.3, roll: 0, i, d: Object.fromEntries(DISP.map((o) => [o.key, o.on])), dl: null };
   if (NIGHT) { car.flares.forEach((f) => f.material.opacity = 0.9); car.glows.forEach((f) => f.material.opacity = 0.8); }
   drawTag(P, 0, 0); return P;
@@ -498,7 +499,7 @@ function panelHit(uv) {
 function sliderT(uv) { const x = uv.x * PW; return T0 + (T1 - T0) * Math.max(0, Math.min(1, (x - SL.x - 22) / (SL.w - 44))); }
 // display: apply a replay's switches to what the diorama shows
 function applyDisp(P) {
-  const sh = P.d.show; P.car.root.visible = sh; P.tag.visible = sh; P.line.visible = pb.lines && sh; markU.uHid.value[P.i] = sh ? 0 : 1;
+  const sh = P.d.show; P.car.root.visible = sh; P.tag.visible = sh; P.line.visible = sh && P.d.lines; markU.uHid.value[P.i] = sh ? 0 : 1;
   if (P.d.delta) P.dl = deltaOf(P); P.tkey = '';   // redraw the tag next frame
 }
 function toggleDisp(r, c) {
@@ -512,7 +513,7 @@ function pressBtn(i) {
   else if (i === 1) { if (pb.playing && pb.dir > 0) pb.playing = false; else { pb.playing = true; pb.dir = 1; if (pb.t >= T1 - 0.01) pb.t = T0; } }
   else if (i === 2) pb.speedIdx = (pb.speedIdx + 1) % SPEEDS.length;
   else if (i === 3) setSize((place.sizeIdx + 1) % SIZES.length);
-  else if (i === 4) { dispOpen = !dispOpen; panelSize(); $('disp').hidden = !dispOpen; drawDispHTML(); }
+  else if (i === 4) { dispOpen = !dispOpen; panelSize(); }
   else if (i === 5) { const s = renderer.xr.getSession(); if (s) s.end(); }
   else if (i === 7) { if (!(AU.born && performance.now() - AU.born < 500)) AU.on = !AU.on; audioInit(); }
   syncButtons(); drawPanel();
@@ -681,21 +682,23 @@ function updateBoards() {
 let scrubbing2D = false;
 function syncButtons() {
   $('bPlay').textContent = pb.playing && pb.dir > 0 ? '❚❚ Pause' : '▶ Play';
-  $('bRew').classList.toggle('on', pb.playing && pb.dir < 0); $('bDisp').classList.toggle('on', dispOpen); $('bSnd').textContent = AU.on ? '🔊 Sound' : '🔇 Muted'; $('bSpeed').textContent = SPEEDS[pb.speedIdx] + '×'; $('bLines').classList.toggle('on', pb.lines);
+  $('bRew').classList.toggle('on', pb.playing && pb.dir < 0); $('bDisp').classList.toggle('on', pageDisp); $('bSnd').textContent = AU.on ? '🔊 Sound' : '🔇 Muted'; $('bSpeed').textContent = SPEEDS[pb.speedIdx] + '×';
 }
 $('bRew').onclick = () => pressBtn(0);
 $('bPlay').onclick = () => pressBtn(1);
 $('bSpeed').onclick = () => pressBtn(2);
 $('bSnd').onclick = () => pressBtn(7);
-$('bLines').onclick = () => { pb.lines = !pb.lines; racers.forEach((P) => P.line.visible = pb.lines && P.d.show); syncButtons(); };
+
 const tr = $('tRange');
 tr.addEventListener('pointerdown', () => { scrubbing2D = true; pb.scrub = true; });
 tr.addEventListener('input', () => { pb.t = T0 + (T1 - T0) * tr.value / 1000; });
 addEventListener('pointerup', () => { if (scrubbing2D) { scrubbing2D = false; pb.scrub = false; } });
 $('tEnd').textContent = fmt(T1);
-$('bDisp').onclick = () => pressBtn(4);
+let pageDisp = true;   // the page's grid (phone / PC) starts open; the wrist panel's starts closed
+$('bDisp').onclick = () => { pageDisp = !pageDisp; $('disp').hidden = !pageDisp; drawDispHTML(); syncButtons(); };
+$('disp').hidden = false;
 function drawDispHTML() {
-  if (!dispOpen) return;
+  if (!pageDisp) return;
   const el = $('disp'); el.style.gridTemplateColumns = 'auto repeat(' + NC + ', minmax(52px, 1fr))';
   el.innerHTML = '<span></span>' + racers.map((P) => '<span class="dh"><i style="background:' + TAGC[P.i] + '"></i>' + shortName(P.r.name, 8) + '</span>').join('') +
     DISP.map((o, r) => '<button class="dl" data-r="' + r + '" data-c="9">' + o.label + '</button>' + racers.map((P, c) => '<button class="db' + (P.d[o.key] ? ' on' : '') + '" data-r="' + r + '" data-c="' + c + '" aria-label="' + o.label + ' ' + P.r.name + '"></button>').join('')).join('');
@@ -708,7 +711,7 @@ if (navigator.xr) {
 }
 addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
 camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
-syncButtons(); drawPanel(); updateBoards();
+syncButtons(); drawPanel(); drawDispHTML(); updateBoards();
 setMsg(R.title + '. Drag to look round. On the Quest, press Enter MR.');
 window.RP = { pb, racers, dio, place, setSize, pressBtn, T0, T1, camera, orbit, AU, markU, DISP, drawPanel, pc, pmesh, panelHit };   // test hook
 console.log('Replay diorama ' + VERSION);

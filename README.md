@@ -15,13 +15,13 @@ Real Slideways runs on a model-railway-style board, re-driven from their recordi
 - **Placing:** it starts at table size floating in front of you. Point at a table or the floor and press to put it down. Grip (or pinch) the base to move it; turn your wrist to turn it. Long stages are scaled down so they still fit (table about 1.3 m, floor about 4 m).
 - **Wrist panel:** Rewind (plays backwards; press again to go forwards), Play/Pause, Speed (¼× to 4×), Size (Table / Floor), Display, Exit, and Sound at the top. The bar underneath is the **time slider**: point at it and hold the trigger to scrub. Coloured ticks mark each driver's lap time.
 - **Controllers:** thumbstick left/right scrubs, A/X play/pause, B/Y rewind.
-- **Display grid** (Display on the wrist panel, or the Display button on a phone or PC): a column per replay and a row each for **Show** (car, tag, line, tyre marks, smoke), **Telem** (wheel and pedals under the name), **Delta** (time gap to the fastest run, hovering above the name: green ahead, red behind, REF on the fastest) and **Sound**. Green blob on, grey off; a row name switches the whole row. To add a row, add an entry to `DISP` in `replay.html` and read `P.d.<key>` where it matters.
+- **Display grid** (Display on the wrist panel; on a phone or PC the Display button shows or hides it): a column per replay and a row each for **Show** (car, tag, line, tyre marks, smoke), **Telem** (wheel and pedals under the name), **Delta** (time gap to the fastest run, hovering above the name: green ahead, red behind, REF on the fastest), **Sound** and **Lines** (the driver's line, dashed in their colour). On a phone or PC the grid sits top right under the timing board, open from the start. Green blob on, grey off; a row name switches the whole row. To add a row, add an entry to `DISP` in `replay.html` and read `P.d.<key>` where it matters.
 - **Scenery:** each track's real Slideways scenery (buildings, grandstands, trees, ad boards with one creative each, lamps at night), cut cleanly at the board's edge, with the game's own lighting for that track by day or night. `?scenery=0` shows the old simple board.
 - A timing tower by the line shows the running order with live gaps (drift boards show the score at the finish). Name tags float over the cars; smoke comes off the tyres when they slide. Night boards are dark with the car lights on; Lap-Land is snow with icy-blue marks, Gravel Trap a quarry, Sakura Loop has blossom trees.
 - **Tyre marks** are laid exactly where the game lays them (rear wheels, all four on AWD cars) and build up as the replay plays; rewind or scrub back and they disappear again.
 - **Sound:** each car has the game's own engine and tyre synth (its engine note, gearbox and rev limit from its handling version, gearshift bangs), placed where the car is. Plays while the replay runs forward; silent when paused, rewinding or scrubbing.
 - **Telemetry** under each name tag: a steering wheel that turns with the steer input, and GAS, BRK and HB that light when pressed. Tags stack on screen instead of overlapping.
-- On a phone or PC: the same with a page slider and buttons, plus **Lines** to draw each driver's line.
+- On a phone or PC: the same with a page slider and buttons.
 
 ## Where the data comes from
 - **Tracks** (`tracks/<track>.json`, `tracks/index.json`): ground, road with its real width each side, run-off, scenery spots and the centreline with distance along the lap, baked from the game's test harness:
@@ -54,5 +54,6 @@ Gearshift bang: "Hit someting" by freesound_community (Pixabay), Pixabay Content
 - v0.3 (29 Nov 2026): tyre marks, car sounds and telemetry icons.
 - v0.4 (29 Nov 2026): live data. Replays page with sign-in, Time Trial boards and Daily Challenges from the game's `diorama` function (game v8.42); every track baked, every car synced, themes and night boards, long stages scaled to fit.
 - v0.5 (30 Nov 2026): the game's real scenery on every track (scenery/), and the Display grid (Show / Telem / Delta / Sound per replay) on the wrist and the page.
+- v0.51 (30 Nov 2026): scenery textures at full size (the ground and road had been shrunk), Lines moved into the grid and dashed, page grid top right.
 - `lib/sfx.js` is a copy of the game's `src/game/04_sound.js`: re-copy it when the game's sound changes.
 - Next: Pursuit replays (target and chaser from their own start points, catch marked on the slider); the Practice oval (no centreline spline in the game, needs its own base); choosing a replay from inside the headset.
