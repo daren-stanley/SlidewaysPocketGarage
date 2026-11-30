@@ -13,8 +13,10 @@ Real Slideways runs on a model-railway-style board, re-driven from their recordi
 
 - **Replays page:** sign in with your Slideways account (same email and password as the game; read only). **Time Trial**: every track, lap or drift, day or night (☾): the top 3 drivers on the all-time board plus your own best. **Daily**: the last 8 Daily Challenges; today's opens once you've driven it (same rule as the game). **Pursuit**: coming next. The offline demo (Mountain Pass) needs no sign-in.
 - **Placing:** it starts at table size floating in front of you. Point at a table or the floor and press to put it down. Grip (or pinch) the base to move it; turn your wrist to turn it. Long stages are scaled down so they still fit (table about 1.3 m, floor about 4 m).
-- **Wrist panel:** Rewind (plays backwards; press again to go forwards), Play/Pause, Speed (¼× to 4×), Size (Table / Floor), Exit, and Sound at the top. The bar underneath is the **time slider**: point at it and hold the trigger to scrub. Coloured ticks mark each driver's lap time.
+- **Wrist panel:** Rewind (plays backwards; press again to go forwards), Play/Pause, Speed (¼× to 4×), Size (Table / Floor), Display, Exit, and Sound at the top. The bar underneath is the **time slider**: point at it and hold the trigger to scrub. Coloured ticks mark each driver's lap time.
 - **Controllers:** thumbstick left/right scrubs, A/X play/pause, B/Y rewind.
+- **Display grid** (Display on the wrist panel, or the Display button on a phone or PC): a column per replay and a row each for **Show** (car, tag, line, tyre marks, smoke), **Telem** (wheel and pedals under the name), **Delta** (time gap to the fastest run, hovering above the name: green ahead, red behind, REF on the fastest) and **Sound**. Green blob on, grey off; a row name switches the whole row. To add a row, add an entry to `DISP` in `replay.html` and read `P.d.<key>` where it matters.
+- **Scenery:** each track's real Slideways scenery (buildings, grandstands, trees, ad boards with one creative each, lamps at night), cut cleanly at the board's edge, with the game's own lighting for that track by day or night. `?scenery=0` shows the old simple board.
 - A timing tower by the line shows the running order with live gaps (drift boards show the score at the finish). Name tags float over the cars; smoke comes off the tyres when they slide. Night boards are dark with the car lights on; Lap-Land is snow with icy-blue marks, Gravel Trap a quarry, Sakura Loop has blossom trees.
 - **Tyre marks** are laid exactly where the game lays them (rear wheels, all four on AWD cars) and build up as the replay plays; rewind or scrub back and they disappear again.
 - **Sound:** each car has the game's own engine and tyre synth (its engine note, gearbox and rev limit from its handling version, gearshift bangs), placed where the car is. Plays while the replay runs forward; silent when paused, rewinding or scrubbing.
@@ -26,6 +28,11 @@ Real Slideways runs on a model-railway-style board, re-driven from their recordi
 
       python3 -I tests/mkrun.py                                   # in the Slideways repo
       node tools/bake_track.mjs /path/to/Slideways [track ...]    # here; re-run when a track changes or a new one is released
+
+- **Scenery** (`scenery/<track>.bin`, day and night in one file): the game builds its scenery in code, so this runs the game itself in headless Chrome, loads each track by day and night and exports what it built (meshes flattened and merged by material, cut at the board's edge, textures shrunk to WebP; rain, snow and petal particles left out). Needs playwright; re-run when a track's scenery changes:
+
+      python3 -I tests/mkrun.py                                       # in the Slideways repo (for bake_track)
+      node tools/bake_scenery.mjs /path/to/Slideways [track ...]      # here, after bake_track
 
 - **Runs (live):** the game's `diorama` Edge Function (Slideways repo, `supabase/functions/diorama`) re-drives each run with the server kernel (`dioramaOf` in `_shared/check.js`) and caches it per run. The page works out heights from each frame's distance along the lap.
 - **Runs (offline demo):** `node tools/bake_runs.mjs /path/to/Slideways runs.json replays/touge.json` (same re-drive; build the kernel first with `python3 -I tools/server/build_kernel.py` in the game repo). `runs.json` holds the recordings and `car_tunes` params; keep it out of the repo.
@@ -46,5 +53,6 @@ Gearshift bang: "Hit someting" by freesound_community (Pixabay), Pixabay Content
 - v0.2 replay diorama: proof of concept passed on the Quest (29 Nov 2026). Table size 1:180 and the wrist panel are right as they are.
 - v0.3 (29 Nov 2026): tyre marks, car sounds and telemetry icons.
 - v0.4 (29 Nov 2026): live data. Replays page with sign-in, Time Trial boards and Daily Challenges from the game's `diorama` function (game v8.42); every track baked, every car synced, themes and night boards, long stages scaled to fit.
+- v0.5 (30 Nov 2026): the game's real scenery on every track (scenery/), and the Display grid (Show / Telem / Delta / Sound per replay) on the wrist and the page.
 - `lib/sfx.js` is a copy of the game's `src/game/04_sound.js`: re-copy it when the game's sound changes.
-- Next: Pursuit replays (target and chaser from their own start points, catch marked on the slider); the Practice oval (no centreline spline in the game, needs its own base); per-track scenery (Akihabara city blocks, Lap-Land cabins); choosing a replay from inside the headset.
+- Next: Pursuit replays (target and chaser from their own start points, catch marked on the slider); the Practice oval (no centreline spline in the game, needs its own base); choosing a replay from inside the headset.
