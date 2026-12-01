@@ -70,6 +70,8 @@
     <button id="bPrev" hidden>◀</button>
     <button id="bNext" hidden>▶</button>
     <button id="bSnd">🔊 Sound</button>
+    <button id="bLights">💡 Lights</button>
+    <button id="bSiren" hidden title="Police lights and siren">🚨 Siren</button>
     <button id="bLoop" class="on" title="Start again when everyone has finished">🔁 Loop</button>
     <a href="replays.html" class="pg">Replays</a>
     <a href="index.html" class="pg">Garage</a>
@@ -91,7 +93,7 @@ import { loadCar, buildCar, toonMat } from './lib/car.js';
 import { makeSfx, gearTops, BANG_B64 } from './lib/sfx.js';
 import { loadScenery } from './lib/scenery.js';
 
-const VERSION = 'v0.7';
+const VERSION = 'v0.8';
 // v0.6 in-game mode (?embed=1): Slideways opens this page full screen in an iframe; no VR, a close button, sign-in handed over by the game
 const EMBED = new URLSearchParams(location.search).get('embed') === '1' && window.parent !== window;
 if (EMBED) document.body.classList.add('embed');
@@ -449,7 +451,7 @@ function drawTag(P, steer, fl) {
   if (dl !== undefined) {   // delta to the fastest run: green ahead, red behind; the fastest run itself says REF
     const ref = typeof dl === 'string', t = ref ? dl : dl === null ? '–' : (dl < 0 ? '−' : '+') + Math.abs(dl).toFixed(2);
     g.font = '900 28px ui-monospace, monospace'; const w = Math.max(96, g.measureText(t).width + 30), x = (TAG_W - w) / 2;
-    g.fillStyle = dl === 'BUSTED' ? '#d41f2a' : ref || dl === null ? '#3a4058' : dl < 0 ? '#2f9e47' : dl > 0 ? '#c8372a' : '#3a4058'; g.beginPath(); g.roundRect(x, y + 2, w, 38, 19); g.fill();
+    g.fillStyle = dl === 'BUSTED' || dl === 'CAUGHT' ? '#d41f2a' : ref || dl === null ? '#3a4058' : dl < 0 ? '#2f9e47' : dl > 0 ? '#c8372a' : '#3a4058'; g.beginPath(); g.roundRect(x, y + 2, w, 38, 19); g.fill();
     g.fillStyle = '#f3f1ea'; g.textAlign = 'center'; g.fillText(t, TAG_W / 2, y + 31); g.textAlign = 'left'; y += 44;
   }
   g.fillStyle = 'rgba(16,19,28,.85)'; g.beginPath(); g.roundRect(2, y + 2, 252, 60, 30); g.fill();
@@ -486,6 +488,13 @@ const BUST_TEX = (() => { const c = document.createElement('canvas'); c.width = 
   g.translate(256, 80); g.rotate(-0.12); g.fillStyle = '#fff'; g.fillRect(-236, -58, 472, 116); g.fillStyle = '#d41f2a'; g.fillRect(-226, -48, 452, 96);
   g.fillStyle = '#fff'; g.font = 'italic 900 86px system-ui'; g.textAlign = 'center'; g.fillText('BUSTED!', 0, 30); return new THREE.CanvasTexture(c); })();
 function bustSprite() { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: BUST_TEX, depthTest: false, transparent: true })); s.renderOrder = 35; s.visible = false; return s; }
+// v0.8 the police siren, as the game's (13_pursuit.js puSiren): a square wave wailing on a slow triangle, here through the police car's panner
+function makeSiren(c, dest) {
+  const o = c.createOscillator(), l = c.createOscillator(), lg = c.createGain(), g = c.createGain(), f = c.createBiquadFilter();
+  o.type = 'square'; o.frequency.value = 900; l.type = 'triangle'; l.frequency.value = 0.42; lg.gain.value = 330;
+  f.type = 'lowpass'; f.frequency.value = 2400; l.connect(lg); lg.connect(o.frequency); o.connect(f); f.connect(g); g.gain.value = 0; g.connect(dest); o.start(); l.start();
+  return { set(on, t) { g.gain.setTargetAtTime(on ? 0.09 : 0, t, on ? 0.1 : 0.05); }, stop() { try { o.stop(); l.stop(); g.disconnect(); } catch (e) {} } };
+}
 const racers = R.runs.map((r, i) => {
   const pol = PU && r.role === 'police', car = buildCar(CARS[modelOf(r)], pol ? undefined : r.paint); world.add(car.root);
   if (pol) car.root.scale.setScalar(CARS[r.car].spec.length / CARS.police.spec.length);   // the game draws it at the target car's length
@@ -498,10 +507,21 @@ const racers = R.runs.map((r, i) => {
   const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.BufferAttribute(lp, 3));
   const line = new THREE.Line(lg, new THREE.LineDashedMaterial({ color: new THREE.Color(TAGC[i]), dashSize: 2.5, gapSize: 1.8 })); line.computeLineDistances(); line.visible = false; world.add(line);
   const P = { r, car, tag, tc, label: [PU ? (pol ? 'P' : 'T') : String(i + 1), r.name], pol, tkey: '', line, n, wr: CARS[r.car].spec.wheelRadius || 0.3, roll: 0, i, d: Object.fromEntries(DISP.map((o) => [o.key, o.on])), dl: null };
-  if (NIGHT) { car.flares.forEach((f) => f.material.opacity = 0.9); car.glows.forEach((f) => f.material.opacity = 0.8); }
-  if (pol) { P.bar = lightbar(car); P.bust = bustSprite(); world.add(P.bust); }
+  if (pol) P.bar = lightbar(car);
+  { const a = Math.max(0, n - 4), dx = r.x[n - 1] - r.x[a], dz = r.z[n - 1] - r.z[a], l = Math.hypot(dx, dz);   // how it was moving at the end of its recording
+    P.endDir = l > 1e-6 ? [dx / l, dz / l] : [Math.cos(r.th[n - 1]), Math.sin(r.th[n - 1])]; P.vEnd = n > 1 ? l / ((n - 1 - a) / HZ) : 0; }
   drawTag(P, 0, 0); return P;
 });
+// v0.8 headlights (💡 Lights): on by default at night, off by day
+let LIGHTS = NIGHT;
+function applyLights() { for (const P of racers) { const C = P.car; C.flares.forEach((f) => f.material.opacity = LIGHTS ? 0.9 : 0); C.glows.forEach((f) => f.material.opacity = LIGHTS ? 0.8 : 0); C.tail.color.setRGB(LIGHTS ? 1 : 0.42, LIGHTS ? 0.15 : 0.1, 0.1); } }
+applyLights();
+// v0.8 Pursuit: BUSTED! flashes over the target (the car that was caught), and the chase ends at the first catch by a police car on show:
+// everyone brakes to a halt there (hide that police car in Display and the chase runs on to the next catch). 🚨 switches lights and siren
+let LB = true; try { LB = localStorage.getItem('pgSiren') !== '0'; } catch (e) {}
+const TGT = racers.find((P) => !P.pol), DEC = 12;   // the target's braking at the end, m/s2
+const BUST = PU ? bustSprite() : null; if (BUST) world.add(BUST);
+let ENDT = Infinity, T1 = 0;
 // inputs and skid flags per frame (older bakes have none: guess throttle from speed, skids from slip)
 for (const P of racers) if (!P.r.fl) P.r.fl = P.r.v.map((v, k) => (k && v > P.r.v[k - 1] ? 1 : 0) | (Math.abs(P.r.sl[k]) > 0.3 && v > 6 ? 8 : 0));
 
@@ -541,7 +561,7 @@ function audioInit() { audioG(); }
 function audioAttach(re) {   // v0.7: this replay's cars on the shared audio context (re: rebuild after the gearshift bang loads)
   if (!AU.ctx) return;
   for (const P of racers) {
-    if (!P.pan) { P.pan = AU.ctx.createPanner(); P.pan.panningModel = 'HRTF'; P.pan.distanceModel = 'inverse'; P.pan.rolloffFactor = 1; P.pan.maxDistance = 50; P.pan.connect(AU.out); sfxFor(P); }
+    if (!P.pan) { P.pan = AU.ctx.createPanner(); P.pan.panningModel = 'HRTF'; P.pan.distanceModel = 'inverse'; P.pan.rolloffFactor = 1; P.pan.maxDistance = 50; P.pan.connect(AU.out); sfxFor(P); if (P.pol) P.sir = makeSiren(AU.ctx, P.pan); }
     else if (re) sfxFor(P);
   }
   audioScale();
@@ -562,6 +582,7 @@ function audioTick() {
     const s = P.snd, on = live && s.f < P.n - 2 && P.d.show && P.d.sound;
     P.sfx.update({ v: s.vf, thr: s.fl & 1, slip: s.slip, skid: !!(s.fl & 8), brakeSkid: !!(s.fl & 16), on }, t);
     P.sfx.setVolume(on ? 0.5 : 0, t);
+    if (P.sir) P.sir.set(live && P.d.show && P.d.sound && P.chasing, t);   // v0.8 the siren (🚨 switches it with the lights)
   }
 }
 const SMOKE = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'), gr = g.createRadialGradient(32, 32, 2, 32, 32, 31);
@@ -571,18 +592,34 @@ let puffAt = 0;
 function puff(x, y, z) { const s = puffs[puffAt = (puffAt + 1) % puffs.length]; s.position.set(x, y + 0.4, z); s.life = 1; s.visible = true; }
 
 /* ---------- playback ---------- */
-const T0 = -Math.min(...R.runs.map((r) => r.lapStart)), T1 = Math.max(...R.runs.map((r) => r.lapT)) + 2.5;
+const T0 = -Math.min(...R.runs.map((r) => r.lapStart));
 const pb = { t: T0, rate: 1, dir: 1, playing: true, speedIdx: 2, lines: false, scrub: false };
 const sample = (a, f) => { const i = Math.floor(f), k = f - i; return a[i] + (a[Math.min(i + 1, a.length - 1)] - a[i]) * k; };
+// v0.8 where the replay ends (T1, 2.5 s after the last finish or the halt), and in a Pursuit the first catch by a police car on show (ENDT):
+// from there each car brakes to a stop along its own line (the police car carries on along its last heading, its recording ends at the contact),
+// the police car stopping in the target's distance so they halt together
+function chaseEnd() {
+  ENDT = Infinity; racers.forEach((P) => P.stop = null);
+  const shown = racers.filter((P) => P.pol && P.d.show);
+  if (PU && shown.length && TGT) {
+    ENDT = Math.min(...shown.map((P) => P.r.lapT));
+    const vAt = (P) => Math.abs(sample(P.r.v, Math.max(0, Math.min(P.n - 1.001, (ENDT + P.r.lapStart) * HZ)))), dT = vAt(TGT) ** 2 / (2 * DEC);
+    for (const P of racers) { const v = vAt(P), a = P.pol ? Math.max(4, Math.min(30, dT > 0.05 ? v * v / (2 * dT) : 30)) : DEC; P.stop = { v, tau: v > 0.05 ? v / a : 0 }; }
+  }
+  const T1n = ENDT < Infinity ? ENDT + Math.max(...racers.map((P) => P.stop.tau)) + 2.5 : Math.max(...racers.filter((P) => !PU || !P.pol || P.d.show).map((P) => P.r.lapT)) + 2.5;
+  if (T1n !== T1) { T1 = T1n; if (pb.t > T1) pb.t = T1; const e = $('tEnd'); if (e) e.textContent = fmt(T1); }
+}
 function angLerp(a, b, k) { let d = b - a; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return a + d * k; }
 const fmt = (s) => (s < 0 ? '-' : '') + Math.floor(Math.abs(s) / 60) + ':' + (Math.abs(s) % 60).toFixed(2).padStart(5, '0');
+chaseEnd();
 // time gap to the fastest run (runs come best first) at the same distance into the lap; its final gap once finished
 let deltaAt = 0;
 function deltaOf(P) {
-  const ref = racers[0]; if (P === ref) return PU ? 'TARGET' : 'REF';
-  if (PU) {   // police: waiting out the head start, then the live gap to the target at the same spot, then BUSTED
+  const ref = racers[0]; if (P === ref) return PU ? (pb.t >= ENDT ? 'BUSTED' : 'TARGET') : 'REF';
+  if (PU) {   // police: waiting out the head start, then the live gap to the target at the same spot, then CAUGHT (or ENDED: someone else got there first)
+    if (pb.t >= ENDT && P.r.lapT > ENDT) return 'ENDED';
     if (pb.t < P.r.gap) return 'WAIT ' + (P.r.gap - pb.t).toFixed(1);
-    if (pb.t >= P.r.lapT) return 'BUSTED';
+    if (pb.t >= P.r.lapT) return 'CAUGHT';
     return P.prog > 0 ? Math.round((pb.t - timeAt(ref.r, P.prog)) * 100) / 100 : null;
   }
   if (pb.t < 0 || P.prog <= 0) return null;
@@ -592,8 +629,13 @@ function deltaOf(P) {
 function poseCars(dt) {
   const dNow = performance.now() >= deltaAt; if (dNow) deltaAt = performance.now() + 100;   // deltas refresh 10 times a second
   for (const P of racers) {
-    const r = P.r, f = Math.max(0, Math.min(P.n - 1.001, (pb.t + r.lapStart) * HZ)), i = Math.floor(f), k = f - i, j = Math.min(i + 1, P.n - 1);
-    const x = sample(r.x, f), z = sample(r.z, f), y = sample(r.y, f), th = angLerp(r.th[i], r.th[j], k), v = sample(r.v, f), sl = sample(r.sl, f), st = sample(r.st, f);
+    // v0.8 after the chase ends, time along the car's line slows to a stop (kv: the share of its speed left); past the end of a recording
+    // the car carries on along its last heading (ext: seconds beyond it)
+    let tt = pb.t, kv = 1, halt = false, hb = false;
+    if (P.stop && pb.t > ENDT) { const d = pb.t - ENDT, tau = P.stop.tau, dd = Math.min(d, tau); tt = ENDT + (tau > 0 ? dd - dd * dd / (2 * tau) : 0); kv = tau > 0 ? Math.max(0, 1 - d / tau) : 0; halt = true; hb = d < tau; }
+    const r = P.r, fr = (tt + r.lapStart) * HZ, f = Math.max(0, Math.min(P.n - 1.001, fr)), i = Math.floor(f), k = f - i, j = Math.min(i + 1, P.n - 1), ext = Math.max(0, fr - (P.n - 1)) / HZ;
+    let x = sample(r.x, f), z = sample(r.z, f); const y = sample(r.y, f), th = angLerp(r.th[i], r.th[j], k), v = sample(r.v, f) * kv, sl = sample(r.sl, f), st = sample(r.st, f);
+    if (ext > 0 && halt) { x += P.endDir[0] * P.vEnd * ext; z += P.endDir[1] * P.vEnd * ext; }
     const C = P.car, a = Math.max(0, i - 3), b = Math.min(P.n - 1, i + 3);
     C.root.position.set(x, y + 0.18, z);
     const ds = Math.hypot(r.x[b] - r.x[a], r.z[b] - r.z[a]) || 1, back = Math.cos(Math.atan2(r.z[b] - r.z[a], r.x[b] - r.x[a]) - th) < 0 ? -1 : 1;
@@ -606,7 +648,7 @@ function poseCars(dt) {
     C.fronts.forEach((w) => w.rotation.y = -sv);
     C.spins.forEach((s) => s.rotation.z -= v / P.wr * dt);
     P.tag.position.set(x, y + 0.18 + tagLift, z);
-    const fl = r.fl[Math.round(f)] | 0, vf = r.vf ? sample(r.vf, f) : v;
+    const fl = halt ? 2 | (hb && v > 6 ? 8 | 16 : 0) : r.fl[Math.round(f)] | 0, vf = (r.vf ? sample(r.vf, f) : v) * kv;   // halting: on the brakes, skidding while it's quick
     P.snd = { f, vf, fl, slip: Math.abs(sl) * 57.29578 };
     P.prog = r.d[i];
     if (dNow && P.d.delta) P.dl = deltaOf(P);
@@ -617,11 +659,14 @@ function poseCars(dt) {
       const cb = Math.cos(th), sb = Math.sin(th), back2 = -1.2, side = (Math.random() < 0.5 ? -1 : 1) * 0.75;
       puff(x + cb * back2 - sb * side, y, z + sb * back2 + cb * side);
     }
-    if (P.bar) {   // lights on while chasing (from the release to the contact)
-      const on = pb.t >= P.r.gap && pb.t < P.r.lapT, ph = (performance.now() / 500) % 1;
+    if (P.bar) {   // lights (🚨) from the release on, and still flashing at the scene; the siren only while chasing
+      const on = LB && pb.t >= P.r.gap, ph = (performance.now() / 500) % 1;
       P.bar.L.color.setHex(on && ph < 0.5 ? 0xff2a3a : 0x5a1414); P.bar.Rr.color.setHex(on && ph >= 0.5 ? 0xff2a3a : 0x5a1414);
-      const bt = pb.t - P.r.lapT; P.bust.visible = P.d.show && bt >= 0 && bt < 3;
-      if (P.bust.visible) { const k = bt < 0.25 ? 0.6 + bt * 1.6 : 1, w = P.tag.scale.x * 1.5 * k; P.bust.scale.set(w, w * 160 / 512, 1); P.bust.position.set(x, y + 0.18 + tagLift * 1.9, z); }
+      P.chasing = on && pb.t < Math.min(P.r.lapT, ENDT);
+    }
+    if (BUST && P === TGT) {   // BUSTED! over the car that was caught, from the catch to the end
+      const bt = pb.t - ENDT; BUST.visible = P.d.show && bt >= 0;
+      if (BUST.visible) { const k = bt < 0.25 ? 0.6 + bt * 1.6 : 1, w = P.tag.scale.x * 1.5 * k; BUST.scale.set(w, w * 160 / 512, 1); BUST.position.set(x, y + 0.18 + tagLift * 1.9, z); }
     }
     P.t = pb.t;
   }
@@ -636,9 +681,10 @@ function timeAt(r, d) {   // when run r reached distance d into its lap (s, lap 
 }
 function boardRows() {
   if (PU) return racers.map((P) => { const r = P.r; let tm;   // v0.7 Pursuit: target first, then each police car
-    if (!P.pol) tm = pb.t >= r.lapT ? 'FIN ' + fmt(r.lapT) : fmt(Math.max(0, pb.t));
+    if (!P.pol) tm = pb.t >= ENDT ? 'BUSTED ' + fmt(ENDT) : pb.t >= r.lapT ? 'FIN ' + fmt(r.lapT) : fmt(Math.max(0, pb.t));
+    else if (pb.t >= ENDT && r.lapT > ENDT) tm = 'ended';
     else if (pb.t < r.gap) tm = 'wait ' + (r.gap - pb.t).toFixed(1);
-    else if (pb.t >= r.lapT) tm = 'BUSTED ' + fmt(r.lapT - r.gap);
+    else if (pb.t >= r.lapT) tm = 'CAUGHT ' + fmt(r.lapT - r.gap);
     else { const d = P.prog > 0 ? pb.t - timeAt(racers[0].r, P.prog) : null; tm = d === null ? '–' : '+' + Math.max(0, d).toFixed(2); }
     return [P.label[0], r.name, tm, TAGC[P.i]]; });
   const rows = racers.map((P) => { const lt = P.r.lapT, done = pb.t >= lt; return { P, done, lt, prog: done ? 1e6 - lt : P.prog }; });
@@ -668,7 +714,7 @@ function applyScale() {
 applyScale();
 
 /* ---------- wrist panel (XR): buttons, time readout, a draggable time slider, and the display grid when it's open ---------- */
-const PW = 640, PH0 = 296, NC = racers.length;
+const PW = 640, PH0 = 366, NC = racers.length;
 const GRID = { y: PH0 + 4, head: 46, row: 54, lw: 132 }; GRID.cw = (PW - 16 - GRID.lw) / NC;
 const PHMAX = GRID.y + GRID.head + DISP.length * GRID.row + 40;
 const pc = document.createElement('canvas'); pc.width = PW; pc.height = PHMAX;
@@ -681,11 +727,12 @@ function panelSize() {   // the panel grows upwards from the wrist when the grid
   PH = dispOpen ? PHMAX : PH0; pmesh.scale.y = PH / PHMAX; ptex.repeat.set(1, PH / PHMAX); ptex.offset.set(0, 1 - PH / PHMAX);
 }
 panelSize();
-// v0.7: two rows of four; ids: 0 rewind, 1 play, 2 speed, 3 size, 4 display, 5 loop, 6 replays (the picker), 8 exit (7 sound, 9 slider)
-const ROWS = [[0, 1, 2, 3], [4, 5, 6, 8]], BY = [58, 128], BH = 62, BW = 150, BS = 156;
+// v0.7: rows of four; ids: 0 rewind, 1 play, 2 speed, 3 size, 4 display, 5 loop, 6 replays (the picker), 8 exit (7 sound, 9 slider);
+// v0.8 third row: 10 headlights, 11 lights & siren (Pursuit only)
+const ROWS = [[0, 1, 2, 3], [4, 5, 6, 8], PU ? [10, 11] : [10]], BY = [58, 128, 198], BH = 62, BW = 150, BS = 156;
 const BTN = (id) => [pb.dir < 0 && pb.playing ? '⏩ FORWARD' : '⏪ REWIND', pb.playing && pb.dir > 0 ? '❚❚ PAUSE' : '▶ PLAY', SPEEDS[pb.speedIdx] + '× SPEED', SIZES[place.sizeIdx].label + ' SIZE',
-  '▦ DISPLAY', LOOP ? '🔁 LOOP ON' : '🔁 LOOP OFF', '☰ REPLAYS', '', 'EXIT'][id];
-const SL = { x: 24, y: 226, w: PW - 48, h: 44 }, SND_X = 330, SND_W = 140;
+  '▦ DISPLAY', LOOP ? '🔁 LOOP ON' : '🔁 LOOP OFF', '☰ REPLAYS', '', 'EXIT', '', LIGHTS ? '💡 LIGHTS ON' : '💡 LIGHTS OFF', LB ? '🚨 SIREN ON' : '🚨 SIREN OFF'][id];
+const SL = { x: 24, y: 296, w: PW - 48, h: 44 }, SND_X = 330, SND_W = 140;
 let panelHover = -1;
 const shortName = (t, n) => t.length > n ? t.slice(0, n - 1) + '…' : t;
 function drawPanel() {
@@ -697,16 +744,16 @@ function drawPanel() {
   g.fillStyle = '#f3f1ea'; g.font = '800 19px system-ui'; g.fillText(AU.on ? '🔊 SOUND' : '🔇 MUTED', SND_X + SND_W / 2, 36);
   ROWS.forEach((row, ry) => row.forEach((id, c) => {
     const x = 8 + c * BS, y = BY[ry], act = (id === 0 && pb.dir < 0 && pb.playing) || (id === 1 && !pb.playing) || (id === 4 && dispOpen);
-    g.fillStyle = panelHover === id ? '#e8402f' : act ? '#7a2a22' : id === 5 && LOOP ? '#2f7a3a' : id === 8 ? '#4a2228' : '#2b3142'; g.beginPath(); g.roundRect(x, y, BW, BH, 14); g.fill();
+    g.fillStyle = panelHover === id ? '#e8402f' : act ? '#7a2a22' : (id === 5 && LOOP) || (id === 10 && LIGHTS) || (id === 11 && LB) ? '#2f7a3a' : id === 8 ? '#4a2228' : '#2b3142'; g.beginPath(); g.roundRect(x, y, BW, BH, 14); g.fill();
     g.fillStyle = '#f3f1ea'; g.font = '800 20px system-ui'; g.fillText(BTN(id), x + BW / 2, y + 39);
   }));
   // slider: lap markers for each driver, then the handle
   g.fillStyle = panelHover === 9 ? '#3a4058' : '#2b3142'; g.beginPath(); g.roundRect(SL.x, SL.y, SL.w, SL.h, 22); g.fill();
   const fx = (t) => SL.x + 22 + (SL.w - 44) * (t - T0) / (T1 - T0);
   g.fillStyle = '#f3f1ea'; g.globalAlpha = .4; g.fillRect(fx(0) - 1, SL.y + 6, 2, SL.h - 12); g.globalAlpha = 1;
-  racers.forEach((P) => { g.fillStyle = TAGC[P.i]; g.fillRect(fx(P.r.lapT) - 2, SL.y + 6, 4, SL.h - 12); });
+  racers.forEach((P) => { const t = PU && !P.pol ? Math.min(P.r.lapT, ENDT) : P.r.lapT; if (t > T1 || (P.pol && t > ENDT)) return; g.fillStyle = TAGC[P.i]; g.fillRect(fx(t) - 2, SL.y + 6, 4, SL.h - 12); });
   g.fillStyle = '#e8402f'; g.beginPath(); g.arc(fx(pb.t), SL.y + SL.h / 2, 17, 0, 7); g.fill();
-  g.fillStyle = '#f3f1ea'; g.globalAlpha = .7; g.font = '600 17px system-ui'; g.fillText('Point and hold the trigger on the bar to scrub · thumbstick scrubs too', PW / 2, 214); g.globalAlpha = 1;
+  g.fillStyle = '#f3f1ea'; g.globalAlpha = .7; g.font = '600 17px system-ui'; g.fillText('Point and hold the trigger on the bar to scrub · thumbstick scrubs too', PW / 2, 284); g.globalAlpha = 1;
   if (dispOpen) {   // display grid: a column per replay, a row per item; green blob on, grey off
     const y0 = GRID.y, cx = (c) => 8 + GRID.lw + (c + 0.5) * GRID.cw;
     g.fillStyle = '#1d2230'; g.beginPath(); g.roundRect(8, y0, PW - 16, PH - y0 - 8, 16); g.fill();
@@ -730,7 +777,7 @@ function panelHit(uv) {
   const x = uv.x * PW, y = (1 - uv.y) * PH;
   if (y >= 6 && y <= 52 && x >= SND_X - 6 && x <= SND_X + SND_W + 6) return 7;
   if (y >= SL.y - 12 && y <= SL.y + SL.h + 12) return 9;
-  for (let ry = 0; ry < 2; ry++) if (y >= BY[ry] - 3 && y <= BY[ry] + BH + 3) return ROWS[ry][Math.max(0, Math.min(3, Math.floor((x - 8 + (BS - BW) / 2) / BS)))];
+  for (let ry = 0; ry < ROWS.length; ry++) if (y >= BY[ry] - 3 && y <= BY[ry] + BH + 3) { const c = Math.max(0, Math.floor((x - 8 + (BS - BW) / 2) / BS)); return c < ROWS[ry].length ? ROWS[ry][c] : -1; }
   if (dispOpen && y >= GRID.y + GRID.head && y < GRID.y + GRID.head + DISP.length * GRID.row) {
     const r = Math.floor((y - GRID.y - GRID.head) / GRID.row); if (x < 8 + GRID.lw) return 109 + r * 10;
     const c = Math.floor((x - 8 - GRID.lw) / GRID.cw); if (c >= 0 && c < NC) return 100 + r * 10 + c;
@@ -746,7 +793,7 @@ function applyDisp(P) {
 function toggleDisp(r, c) {
   const key = DISP[r].key;
   if (c === 9) { const v = !racers.every((P) => P.d[key]); racers.forEach((P) => P.d[key] = v); } else racers[c].d[key] = !racers[c].d[key];
-  racers.forEach(applyDisp); drawPanel(); drawDispHTML();
+  racers.forEach(applyDisp); if (key === 'show') chaseEnd(); drawPanel(); drawDispHTML();
 }
 function pressBtn(i) {
   if (i >= 100) return toggleDisp(Math.floor((i - 100) / 10), i % 10);
@@ -757,6 +804,8 @@ function pressBtn(i) {
   else if (i === 4) { dispOpen = !dispOpen; panelSize(); }
   else if (i === 5) { LOOP = !LOOP; try { localStorage.setItem('pgLoop', LOOP ? '1' : '0'); } catch (e) {} }
   else if (i === 6) { openPicker(); }
+  else if (i === 10) { LIGHTS = !LIGHTS; applyLights(); }
+  else if (i === 11) { LB = !LB; try { localStorage.setItem('pgSiren', LB ? '1' : '0'); } catch (e) {} }
   else if (i === 8) { const s = renderer.xr.getSession(); if (s) s.end(); }
   else if (i === 7) { if (!(AU.born && performance.now() - AU.born < 500)) AU.on = !AU.on; audioInit(); }
   syncButtons(); drawPanel();
@@ -1023,13 +1072,15 @@ function updateBoards() {
 let scrubbing2D = false;
 function syncButtons() {
   $('bPlay').textContent = pb.playing && pb.dir > 0 ? '❚❚ Pause' : '▶ Play';
-  $('bRew').classList.toggle('on', pb.playing && pb.dir < 0); $('bDisp').classList.toggle('on', pageDisp); $('bSnd').textContent = AU.on ? '🔊 Sound' : '🔇 Muted'; $('bSpeed').textContent = SPEEDS[pb.speedIdx] + '×'; $('bLoop').classList.toggle('on', LOOP);
+  $('bRew').classList.toggle('on', pb.playing && pb.dir < 0); $('bDisp').classList.toggle('on', pageDisp); $('bSnd').textContent = AU.on ? '🔊 Sound' : '🔇 Muted'; $('bSpeed').textContent = SPEEDS[pb.speedIdx] + '×'; $('bLoop').classList.toggle('on', LOOP); $('bLights').classList.toggle('on', LIGHTS); $('bSiren').classList.toggle('on', LB); $('bSiren').hidden = !PU;
 }
 $('bRew').onclick = () => pressBtn(0);
 $('bPlay').onclick = () => pressBtn(1);
 $('bSpeed').onclick = () => pressBtn(2);
 $('bSnd').onclick = () => pressBtn(7);
 $('bLoop').onclick = () => pressBtn(5);
+$('bLights').onclick = () => pressBtn(10);
+$('bSiren').onclick = () => pressBtn(11);
 
 const tr = $('tRange');
 on(tr, 'pointerdown', () => { scrubbing2D = true; pb.scrub = true; });
@@ -1049,7 +1100,7 @@ on($('disp'), 'click', (e) => { const b = e.target.closest('button'); if (!b) re
 camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
 syncButtons(); drawPanel(); drawDispHTML(); updateBoards();
 syncView();
-window.RP = { sceneKids: () => scene.children.length, goFollow, SPOTS, view, goSpot, goRoof, exitView, pins, pb, racers, dio, place, setSize, pressBtn, T0, T1, camera, orbit, AU, markU, DISP, drawPanel, pc, pmesh, panelHit };   // test hook
+window.RP = { chaseEnd, get ENDT() { return ENDT; }, get T1() { return T1; }, TGT, BUST, sceneKids: () => scene.children.length, goFollow, SPOTS, view, goSpot, goRoof, exitView, pins, pb, racers, dio, place, setSize, pressBtn, T0, camera, orbit, AU, markU, DISP, drawPanel, pc, pmesh, panelHit };   // test hook
 if (st.xr) { scene.background = st.xr === 'mr' ? null : BG; room.visible = st.xr === 'vr'; pins.visible = false; }
 audioAttach();
 return {
@@ -1062,7 +1113,7 @@ return {
   keep() { return { pos: dio.position.clone(), rotY: dio.rotation.y, sizeIdx: place.sizeIdx }; },
   dispose() {
     OFF.forEach((f) => f());
-    for (const P of racers) { try { if (P.sfx) P.sfx.stop(); if (P.pan) P.pan.disconnect(); } catch (e) {} }
+    for (const P of racers) { try { if (P.sfx) P.sfx.stop(); if (P.sir) P.sir.stop(); if (P.pan) P.pan.disconnect(); } catch (e) {} }
     const gone = scene.children.filter((o) => !OWN0.has(o));
     for (const o of gone) { scene.remove(o); o.traverse((n) => { if (n.geometry) n.geometry.dispose(); const ms = Array.isArray(n.material) ? n.material : n.material ? [n.material] : [];
       for (const m of ms) { for (const k of ['map', 'alphaMap', 'emissiveMap']) if (m[k] && m[k] !== BUST_TEX) m[k].dispose(); m.dispose(); } }); }

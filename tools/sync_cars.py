@@ -42,6 +42,10 @@ const d = wheelData(%r, %r, %r, %d, 0, %d), b = (a) => a ? Buffer.from(a.buffer,
 const o = {}; for (const k of ['wheel', 'caliper', 'outline']) if (d[k]) o[k] = { pos: b(d[k].pos), col: b(d[k].col), idx: b(d[k].idx), i32: d[k].idx instanceof Uint32Array };
 process.stdout.write(JSON.stringify(o));''' % (spec['rimStyle'], spec['wheelRadius'], spec['wheelWidth'], spec['wheelSize'], spec['wheel'])
     wheel = json.loads(subprocess.run(['node', '-e', js], capture_output=True, text=True, check=True).stdout)
+    # v0.8 the car's built-in handling (RC drive in the garage runs the game's own physics with it; its engine note and gearbox for the sound)
+    h = re.search(r"\bhandling:\s*(\{[^{}]*\})", blk)
+    handling = json.loads(subprocess.run(['node', '-e', 'process.stdout.write(JSON.stringify(%s))' % h.group(1)], capture_output=True, text=True, check=True).stdout) if h else None
     out = {'id': cid, 'wheel': wheel, 'spec': spec, 'credit': CREDITS.get(cid, ''), 'model': data}
+    if handling: out['handling'] = handling
     json.dump(out, open('cars/%s.json' % cid, 'w'), separators=(',', ':'))
     print(cid, spec, os.path.getsize('cars/%s.json' % cid))
