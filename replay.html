@@ -70,6 +70,7 @@
     <button id="bPrev" hidden>◀</button>
     <button id="bNext" hidden>▶</button>
     <button id="bSnd">🔊 Sound</button>
+    <button id="bLoop" class="on" title="Start again when everyone has finished">🔁 Loop</button>
     <a href="replays.html" class="pg">Replays</a>
     <a href="index.html" class="pg">Garage</a>
   </div>
@@ -90,7 +91,7 @@ import { loadCar, buildCar, toonMat } from './lib/car.js';
 import { makeSfx, gearTops, BANG_B64 } from './lib/sfx.js';
 import { loadScenery } from './lib/scenery.js';
 
-const VERSION = 'v0.6';
+const VERSION = 'v0.7';
 // v0.6 in-game mode (?embed=1): Slideways opens this page full screen in an iframe; no VR, a close button, sign-in handed over by the game
 const EMBED = new URLSearchParams(location.search).get('embed') === '1' && window.parent !== window;
 if (EMBED) document.body.classList.add('embed');
@@ -117,9 +118,187 @@ room.add(new THREE.GridHelper(20, 40, 0x3a4258, 0x262c3c));
 const table = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.72, 1.2), new THREE.MeshLambertMaterial({ color: 0x3a3128 }));
 table.position.y = 0.36; table.visible = false; scene.add(table);
 
+
+/* ---------- v0.7: one page, many replays. load() builds everything for one replay and its dispose() takes it down again, so a
+   replay picked on the wrist (☰ Replays) swaps in without leaving VR. The renderer, XR session, controllers, sound and picker live here ---------- */
+let CUR = null, LOOP = true; try { LOOP = localStorage.getItem('pgLoop') !== '0'; } catch (e) {}   // Loop: on unless switched off
+function resetLook() {   // the default lights and background; a replay's track and night change them
+  BG.set(0x1a1f2c); scene.background = BG; hemi.color.set(0xeaf0ff); hemi.groundColor.set(0x3a3328); hemi.intensity = 1.8;
+  sun.color.set(0xfff3dc); sun.intensity = 2.0; sun.position.set(2, 5, 1.5);
+}
+const st = { xr: null, needsStart: false, surfaceY: 0.74, held: null, scrubbing: null };
+function setMsg(t) { $('msg').textContent = t; }
+const inputs = [], cmf = new XRControllerModelFactory(), hmf = new XRHandModelFactory();
+const reticleGeo = new THREE.RingGeometry(0.02, 0.028, 32).rotateX(-Math.PI / 2);
+for (let i = 0; i < 2; i++) {
+  const ray = renderer.xr.getController(i), grip = renderer.xr.getControllerGrip(i), hand = renderer.xr.getHand(i);
+  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -1)]), new THREE.LineBasicMaterial({ color: 0xf3f1ea, transparent: true, opacity: .55 }));
+  line.scale.z = 3; ray.add(line);
+  const cmodel = cmf.createControllerModel(grip); grip.add(cmodel);
+  const hmodel = hmf.createHandModel(hand, 'mesh'); hand.add(hmodel);
+  const reticle = new THREE.Mesh(reticleGeo, new THREE.MeshBasicMaterial({ color: 0xe8402f })); reticle.visible = false; reticle.matrixAutoUpdate = false;
+  scene.add(ray, grip, hand, reticle);
+  const inp = { i, ray, grip, hand, line, cmodel, hmodel, reticle, src: null, hts: null, hit: null, btn: [] };
+  inputs.push(inp);
+  ray.addEventListener('connected', (e) => { inp.src = e.data; requestHitTest(inp); });
+  ray.addEventListener('disconnected', () => { if (inp.hts) inp.hts.cancel(); inp.src = null; inp.hts = null; inp.hit = null; if (st.held === inp) st.held = null; if (st.scrubbing === inp) st.scrubbing = null; });
+  ray.addEventListener('selectstart', () => pressG(inp));
+  ray.addEventListener('selectend', () => { if (CUR) CUR.selectEnd(inp); if (st.held === inp) st.held = null; });
+  ray.addEventListener('squeezestart', () => pressG(inp, true));
+  ray.addEventListener('squeezeend', () => { if (st.held === inp) st.held = null; });
+}
+async function requestHitTest(inp) { const s = renderer.xr.getSession(); if (!s || !inp.src || !s.requestHitTestSource) return; try { inp.hts = await s.requestHitTestSource({ space: inp.src.targetRaySpace }); } catch (e) { inp.hts = null; } }
+const isHand = (inp) => !!(inp.src && inp.src.hand);
+const tmpQ = new THREE.Quaternion(), raycaster = new THREE.Raycaster();
+function aim(inp) { inp.ray.updateMatrixWorld(); tmpQ.setFromRotationMatrix(inp.ray.matrixWorld); raycaster.ray.origin.setFromMatrixPosition(inp.ray.matrixWorld); raycaster.ray.direction.set(0, 0, -1).applyQuaternion(tmpQ); return raycaster; }
+function holdPoint(inp) {
+  if (isHand(inp)) { const j = inp.hand.joints, a = j['index-finger-tip'], b = j['thumb-tip']; if (!a || !b) return null; return a.getWorldPosition(new THREE.Vector3()).add(b.getWorldPosition(new THREE.Vector3())).multiplyScalar(0.5); }
+  return inp.grip.getWorldPosition(new THREE.Vector3());
+}
+
+function handYaw(inp) { const q = isHand(inp) && inp.hand.joints['wrist'] ? inp.hand.joints['wrist'].getWorldQuaternion(new THREE.Quaternion()) : inp.grip.getWorldQuaternion(new THREE.Quaternion()); return new THREE.Euler().setFromQuaternion(q, 'YXZ').y; }
+function headPose() { const cam = renderer.xr.isPresenting ? renderer.xr.getCamera() : camera; const p = cam.getWorldPosition(new THREE.Vector3()), d = new THREE.Vector3(); cam.getWorldDirection(d); d.y = 0; if (d.lengthSq() < 1e-6) d.set(0, 0, -1); d.normalize(); return { p, d }; }
+
+// a press on the trigger or grip: the picker first (when it's open), else the replay
+function pressG(inp, squeeze) {
+  audioG();
+  if (!squeeze && PK.open) { const h = aim(inp).intersectObject(kmesh)[0]; if (h) { PK.press(h.uv); return; } }
+  if (CUR) CUR.onPress(inp, squeeze);
+}
+async function startXR(kind) {
+  audioG(); if (CUR) CUR.beforeXR();
+  try {
+    const s = await navigator.xr.requestSession(kind === 'mr' ? 'immersive-ar' : 'immersive-vr', { requiredFeatures: ['local-floor'], optionalFeatures: ['hand-tracking', 'hit-test'] });
+    renderer.xr.setReferenceSpaceType('local-floor'); await renderer.xr.setSession(s);
+    st.xr = kind; st.needsStart = true; scene.background = kind === 'mr' ? null : BG; room.visible = kind === 'vr'; table.visible = kind === 'vr';
+    inputs.forEach((inp) => { inp.cmodel.visible = kind === 'vr'; inp.hmodel.visible = kind === 'vr'; });
+    if (CUR) CUR.xrStart(kind);
+    s.addEventListener('end', () => { st.xr = null; PK.open = false; kmesh.visible = false; scene.background = BG; room.visible = true; table.visible = false; inputs.forEach((x) => x.reticle.visible = false); if (CUR) CUR.xrEnd(); });
+    inputs.forEach(requestHitTest);
+  } catch (e) { setMsg('Could not start ' + kind.toUpperCase() + ': ' + e.message); }
+}
+// sound: one audio context for the page; each replay attaches its own cars (audioAttach)
+const AU = { ctx: null, on: true, out: null, bang: null };
+function audioG() {
+  if (AU.ctx) { if (AU.ctx.state === 'suspended') AU.ctx.resume(); if (CUR) CUR.audioAttach(); return; }
+  const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+  try { AU.ctx = new AC(); } catch (e) { return; }
+  AU.born = performance.now();   // the tap that starts sound must not also mute it
+  AU.out = AU.ctx.createGain(); AU.out.gain.value = 1.2; AU.out.connect(AU.ctx.destination);
+  if (CUR) CUR.audioAttach();
+  try { const s = atob(BANG_B64), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i);
+    AU.ctx.decodeAudioData(u.buffer, (b) => { AU.bang = b; if (CUR) CUR.audioAttach(true); }, () => {}); } catch (e) {}
+}
+addEventListener('pointerdown', audioG, true);
+document.addEventListener('visibilitychange', () => { if (AU.ctx) document.hidden ? AU.ctx.suspend() : AU.ctx.resume(); });
+
+/* ---------- the picker (☰ Replays on the wrist): Time Trial, Daily and Pursuit lists, five rows a page; it takes the wrist panel's place ---------- */
+const KW = 640, KH = 600, KROW = 78, KPER = 5, KY = 118;
+const kc = document.createElement('canvas'); kc.width = KW; kc.height = KH;
+const ktex = new THREE.CanvasTexture(kc);
+const kmesh = new THREE.Mesh(new THREE.PlaneGeometry(KW * 0.26 / KW, KH * 0.26 / KW).translate(0, KH * 0.26 / KW / 2, 0), new THREE.MeshBasicMaterial({ map: ktex, transparent: true, depthTest: false }));
+kmesh.renderOrder = 51; kmesh.visible = false; scene.add(kmesh);
+const PK = { open: false, tab: 'pu', page: 0, lists: {}, msg: '', hover: -1, busy: false,
+  items() { return this.lists[this.tab] || []; },
+  async fetch(tab, force) {
+    if (this.lists[tab] && !force) return;
+    this.msg = 'Loading…'; this.draw();
+    const C = await import('./lib/catalog.js');
+    let r;
+    if (tab === 'tt') r = await C.timeTrialList();
+    else if (tab === 'dc') r = await C.dailyList();
+    else { const p = await C.pursuitLists(); r = { ok: p.ok, error: p.error, items: [...p.mine.map((x) => Object.assign(x, { title: 'My bounty · ' + x.title })), ...p.caught.map((x) => Object.assign(x, { title: 'Caught ' + x.title }))] }; }
+    this.lists[tab] = r.items;
+    this.msg = !r.ok ? (r.error === 'signed_out' ? (EMBED ? 'Go online in the game first.' : 'Sign in on the Replays page first.') : 'Could not load (' + (r.error || '?') + ')')
+      : r.items.length ? '' : tab === 'pu' ? 'No Pursuits yet: post a bounty or catch a target.' : 'Nothing here yet.';
+    this.draw();
+  },
+  draw() {
+    const g = kc.getContext('2d'), it = this.items(), pages = Math.max(1, Math.ceil(it.length / KPER)); this.page = Math.min(this.page, pages - 1);
+    g.clearRect(0, 0, KW, KH); g.fillStyle = 'rgba(16,19,28,.95)'; g.beginPath(); g.roundRect(0, 0, KW, KH, 24); g.fill();
+    g.fillStyle = '#e8402f'; g.font = 'italic 900 28px system-ui'; g.textAlign = 'left'; g.fillText('PICK A REPLAY', 20, 40);
+    g.fillStyle = this.hover === 90 ? '#e8402f' : '#2b3142'; g.beginPath(); g.roundRect(KW - 160, 10, 148, 42, 21); g.fill();
+    g.fillStyle = '#f3f1ea'; g.font = '800 20px system-ui'; g.textAlign = 'center'; g.fillText('✕ BACK', KW - 86, 38);
+    [['tt', 'TIME TRIAL'], ['dc', 'DAILY'], ['pu', 'PURSUIT']].forEach(([k, t], c) => { const x = 12 + c * 208;
+      g.fillStyle = this.tab === k ? '#e8402f' : this.hover === 80 + c ? '#3a4058' : '#2b3142'; g.beginPath(); g.roundRect(x, 62, 200, 44, 12); g.fill();
+      g.fillStyle = '#f3f1ea'; g.font = '800 20px system-ui'; g.fillText(t, x + 100, 91); });
+    it.slice(this.page * KPER, this.page * KPER + KPER).forEach((o, k) => { const y = KY + k * KROW;
+      g.globalAlpha = o.off ? 0.45 : 1; g.fillStyle = '#1d2230'; g.beginPath(); g.roundRect(12, y, KW - 24, KROW - 8, 12); g.fill();
+      if (this.hover === k) { g.strokeStyle = '#e8402f'; g.lineWidth = 3; g.stroke(); }
+      g.textAlign = 'left'; g.fillStyle = '#f3f1ea'; g.font = '800 21px system-ui'; let t = o.title; while (g.measureText(t).width > KW - 200 && t.length > 4) t = t.slice(0, -2) + '…'; g.fillText(t, 26, y + 30);
+      g.globalAlpha *= 0.7; g.font = '600 16px system-ui'; let u = o.sub || ''; while (g.measureText(u).width > KW - 60 && u.length > 4) u = u.slice(0, -2) + '…'; g.fillText(u, 26, y + 56);
+      g.globalAlpha = o.off ? 0.45 : 1;
+      if (o.tag) { g.font = '900 15px system-ui'; const w = g.measureText(o.tag).width + 18; g.fillStyle = o.tagC || '#3a4058'; g.beginPath(); g.roundRect(KW - 24 - w - 8, y + 12, w, 26, 6); g.fill();
+        g.fillStyle = '#fff'; g.textAlign = 'center'; g.fillText(o.tag, KW - 32 - w / 2, y + 31); }
+      g.globalAlpha = 1; });
+    const fy = KY + KPER * KROW + 4;
+    g.textAlign = 'center';
+    if (this.msg) { g.fillStyle = '#f3f1ea'; g.globalAlpha = 0.85; g.font = '700 19px system-ui'; g.fillText(this.msg, KW / 2, this.items().length ? fy + 36 : KY + 40); g.globalAlpha = 1; }
+    else if (pages > 1) [['▲ UP', 0], ['▼ DOWN', 1]].forEach(([t, c]) => { const x = 12 + c * 312;
+      g.fillStyle = this.hover === 70 + c ? '#e8402f' : '#2b3142'; g.globalAlpha = (c ? this.page < pages - 1 : this.page > 0) ? 1 : 0.35; g.beginPath(); g.roundRect(x, fy, 304, 52, 12); g.fill();
+      g.fillStyle = '#f3f1ea'; g.font = '800 20px system-ui'; g.fillText(t + '  ' + (this.page + 1) + '/' + pages, x + 152, fy + 34); g.globalAlpha = 1; });
+    g.textAlign = 'left'; ktex.needsUpdate = true;
+  },
+  hit(uv) {
+    const x = uv.x * KW, y = (1 - uv.y) * KH;
+    if (y >= 8 && y <= 54 && x >= KW - 166) return 90;
+    if (y >= 60 && y <= 108) return 80 + Math.max(0, Math.min(2, Math.floor((x - 12) / 208)));
+    if (y >= KY && y < KY + KPER * KROW) return Math.floor((y - KY) / KROW);
+    const fy = KY + KPER * KROW + 4; if (y >= fy && y <= fy + 52) return x < KW / 2 ? 70 : 71;
+    return -1;
+  },
+  press(uv) {
+    if (this.busy) return;
+    const k = this.hit(uv);
+    if (k === 90) { this.open = false; kmesh.visible = false; return; }
+    if (k >= 80) { this.tab = ['tt', 'dc', 'pu'][k - 80]; this.page = 0; this.msg = ''; this.draw(); this.fetch(this.tab); return; }
+    if (k === 70 || k === 71) { this.page = Math.max(0, this.page + (k === 70 ? -1 : 1)); this.draw(); return; }
+    if (k >= 0) { const o = this.items()[this.page * KPER + k]; if (!o) return;
+      if (o.off || !o.q) { this.msg = o.tag === 'OLD PHYSICS' ? 'Driven before the current physics: it can\'t be replayed.' : 'Not available yet.'; this.draw(); return; }
+      go(o.q); }
+  },
+};
+function openPicker() { PK.open = true; PK.msg = ''; PK.draw(); PK.fetch(PK.tab); }
+function pickerFrame(frame) {   // follows the left wrist like the panel; hover from the other hand
+  kmesh.visible = PK.open && !!frame;
+  if (!kmesh.visible) return;
+  const L = inputs.find((x) => x.src && x.src.handedness === 'left') || inputs.find((x) => x.src);
+  if (L) { const an = isHand(L) ? L.hand.joints['wrist'] : L.grip; if (an) { kmesh.position.copy(an.getWorldPosition(new THREE.Vector3())).add(new THREE.Vector3(0, 0.06, 0)); kmesh.lookAt(headPose().p); } }
+  let hv = -1; for (const inp of inputs) { if (!inp.src || inp === L) continue; const h = aim(inp).intersectObject(kmesh)[0]; if (h) hv = PK.hit(h.uv); }
+  if (hv !== PK.hover) { PK.hover = hv; PK.draw(); }
+}
+// swap to another replay: the old one is taken down first (one track's scenery at a time on the headset), the new one keeps the board's place
+let KEEP = null;
+async function go(q) {
+  PK.busy = true; PK.msg = 'Loading the replay…'; PK.draw();
+  if (CUR) { KEEP = CUR.keep(); CUR.dispose(); CUR = null; }
+  try {
+    CUR = await load(new URLSearchParams(q), KEEP);
+    const u = new URLSearchParams(q); if (EMBED) u.set('embed', '1'); history.replaceState(null, '', 'replay.html?' + u.toString());
+    PK.open = false; PK.msg = '';
+  } catch (e) { PK.msg = String(e.message || e).slice(0, 70); PK.open = true; console.warn(e); }
+  PK.busy = false; PK.draw();
+}
+window.__go = go; window.__PK = PK; window.__kc = kc;   // test hooks
+renderer.setAnimationLoop((now, frame) => {
+  pickerFrame(frame);
+  if (CUR) CUR.frame(now, frame); else renderer.render(scene, camera);
+});
+addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+$('bMR').onclick = () => startXR('mr'); $('bVR').onclick = () => startXR('vr');
+if (navigator.xr && !EMBED) {
+  navigator.xr.isSessionSupported('immersive-ar').then((ok) => $('bMR').hidden = !ok).catch(() => {});
+  navigator.xr.isSessionSupported('immersive-vr').then((ok) => $('bVR').hidden = !ok).catch(() => {});
+}
+
+/* ---------- one replay ---------- */
+async function load(QS, keep) {
+const OFF = [], on = (t, ev, f, o) => { t.addEventListener(ev, f, o); OFF.push(() => t.removeEventListener(ev, f, o)); };   // listeners removed on a swap
+const OWN0 = new Set(scene.children);   // whatever this replay adds to the scene is removed again by dispose()
+resetLook();
 /* ---------- data ---------- */
 // ?track=touge (the offline demo in replays/), or ?track=..&key=..&measure=lap|drift&scope=board|daily[&day=YYYY-MM-DD][&night=1] for live runs
-const QS = new URLSearchParams(location.search), LIVE = QS.has('scope');
+const LIVE = QS.has('scope');
 // the game passes only the board key (touge, touge_night, cr2_up...): find this page's track for it
 const TRACK = QS.get('track') || (QS.get('key') ? ((await (await fetch('tracks/index.json')).json()).find((t) => t.key === QS.get('key').replace(/_night$/, '')) || {}).track : null) || 'touge';
 const B = await (await fetch('tracks/' + TRACK + '.json')).json();
@@ -127,13 +306,14 @@ let D;
 if (LIVE) {
   setMsg('Fetching the runs…');
   const { dioramaCall } = await import('./lib/online.js');
-  D = await dioramaCall({ scope: QS.get('scope'), key: QS.get('key'), measure: QS.get('measure') || 'lap', day: QS.get('day') || undefined });
-  if (!D || !D.ok || !D.runs || !D.runs.length) { setMsg(D && D.error === 'signed_out' ? (EMBED ? 'Go online in the game first (Sync on the Leaderboard).' : 'Sign in first (Replays page).') : D && D.error === 'enter_first' ? "Drive today's Daily first: today's replays open once you've entered." : 'No runs to show (' + ((D && D.error) || 'no reply') + ').'); throw new Error('no runs'); }
+  D = await dioramaCall(QS.get('scope') === 'pursuit' ? { scope: 'pursuit', bounty: QS.get('bounty'), chase: QS.get('chase') || undefined }   // v0.7
+    : { scope: QS.get('scope'), key: QS.get('key'), measure: QS.get('measure') || 'lap', day: QS.get('day') || undefined });
+  if (!D || !D.ok || !D.runs || !D.runs.length) { setMsg(D && D.error === 'signed_out' ? (EMBED ? 'Go online in the game first (Sync on the Leaderboard).' : 'Sign in first (Replays page).') : D && D.error === 'enter_first' ? "Drive today's Daily first: today's replays open once you've entered." : D && D.error === 'old_physics' ? "This one was driven before the current physics, so it can't be replayed." : D && D.error === 'not_yours' ? 'You can only replay your own bounties and catches.' : 'No runs to show (' + ((D && D.error) || 'no reply') + ').'); throw new Error($('msg').textContent); }
 } else D = await (await fetch('replays/' + TRACK + '.json')).json();
-const NIGHT = /_night$/.test(D.key || '');
-const R = { title: (D.title || B.title) + (D.measure === 'drift' ? ' · drift' : ''), runs: D.runs, hz: 30, line: B.line, grid: B.grid, trees: B.trees, start: B.start, W: B.W, len: B.len };
+const NIGHT = /_night$/.test(D.key || ''), PU = D.measure === 'pursuit';   // v0.7 PU: a Pursuit replay (target + police cars, all from the grid)
+const R = { title: (D.title || B.title) + (D.measure === 'drift' ? ' · drift' : PU ? ' · pursuit' : ''), runs: D.runs, hz: 30, line: B.line, grid: B.grid, trees: B.trees, start: B.start, W: B.W, len: B.len };
 const HZ = R.hz;
-for (const r of R.runs) r.lapT = (r.lapMs != null ? r.lapMs : r.value) / 1000;
+for (const r of R.runs) r.lapT = PU ? (r.role === 'police' ? r.catchAt : r.finishAt) : (r.lapMs != null ? r.lapMs : r.value) / 1000;   // Pursuit: the finish, or the contact
 const THEMES = {   // ground low/high, run-off, asphalt, pine dark/light, trunk, rock, tyre marks
   hills: [0x4c7a38, 0x7a9550, 0xa9a26e, 0x3b3f47, 0x2f5a33, 0x386b3c, 0x5b4129, 0x8b8a84, 0x15161a],
   lake: [0x4a7a3e, 0x6f9454, 0xa9a26e, 0x3b3f47, 0x2c5631, 0x356640, 0x5b4129, 0x8b8a84, 0x15161a],
@@ -163,7 +343,8 @@ for (const r of R.runs) {
   for (let i = i0 + 1; i < r.s.length; i++) { d += ds(r.s[i - 1], r.s[i]); r.d[i] = d; }
   d = 0; for (let i = i0 - 1; i >= 0; i--) { d -= ds(r.s[i], r.s[i + 1]); r.d[i] = d; }
 }
-const CARS = {}; for (const r of R.runs) if (!CARS[r.car]) CARS[r.car] = await loadCar(r.car);
+const modelOf = (r) => PU && r.role === 'police' ? 'police' : r.car;   // a police car drives the target's car and handling, drawn as the interceptor
+const CARS = {}; for (const r of R.runs) for (const id of [r.car, modelOf(r)]) if (!CARS[id]) CARS[id] = await loadCar(id);
 $('credit').textContent = 'Models: ' + Object.values(CARS).map((c) => c.credit).filter(Boolean).join(' · ');
 
 /* ---------- the diorama (built in game metres, then scaled) ---------- */
@@ -266,9 +447,9 @@ function drawTag(P, steer, fl) {
   const g = P.tc.getContext('2d'), text = P.label, col = TAGC[P.i], dl = P.d.delta ? P.dl : undefined;
   g.clearRect(0, 0, TAG_W, TAG_H); let y = 0;
   if (dl !== undefined) {   // delta to the fastest run: green ahead, red behind; the fastest run itself says REF
-    const ref = dl === 'REF', t = ref ? 'REF' : dl === null ? '–' : (dl < 0 ? '−' : '+') + Math.abs(dl).toFixed(2);
+    const ref = typeof dl === 'string', t = ref ? dl : dl === null ? '–' : (dl < 0 ? '−' : '+') + Math.abs(dl).toFixed(2);
     g.font = '900 28px ui-monospace, monospace'; const w = Math.max(96, g.measureText(t).width + 30), x = (TAG_W - w) / 2;
-    g.fillStyle = ref || dl === null ? '#3a4058' : dl < 0 ? '#2f9e47' : dl > 0 ? '#c8372a' : '#3a4058'; g.beginPath(); g.roundRect(x, y + 2, w, 38, 19); g.fill();
+    g.fillStyle = dl === 'BUSTED' ? '#d41f2a' : ref || dl === null ? '#3a4058' : dl < 0 ? '#2f9e47' : dl > 0 ? '#c8372a' : '#3a4058'; g.beginPath(); g.roundRect(x, y + 2, w, 38, 19); g.fill();
     g.fillStyle = '#f3f1ea'; g.textAlign = 'center'; g.fillText(t, TAG_W / 2, y + 31); g.textAlign = 'left'; y += 44;
   }
   g.fillStyle = 'rgba(16,19,28,.85)'; g.beginPath(); g.roundRect(2, y + 2, 252, 60, 30); g.fill();
@@ -293,8 +474,21 @@ function drawTag(P, steer, fl) {
   const tx = P.tag.material.map; P.tagH = y; tx.repeat.set(1, y / TAG_H); tx.offset.set(0, 1 - y / TAG_H); tx.needsUpdate = true;
   P.tag.scale.set(P.tag.scale.x, P.tag.scale.x * y / TAG_W, 1);
 }
+// v0.7 Pursuit: the police car's roof lightbar (as the game's: two red lenses flashing in turn) and the BUSTED! flash at the contact
+function lightbar(car) {
+  const X = -0.5, Y = 1.572, add = (geo, mat, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(X, Y + (z === null ? 0.03 : 0.115), z || 0); car.body.add(m); return m; };
+  add(new THREE.BoxGeometry(0.34, 0.06, 1.1), toonMat(0x14161b), null);
+  const L = new THREE.MeshBasicMaterial({ color: 0x5a1414 }), Rr = new THREE.MeshBasicMaterial({ color: 0x5a1414 });
+  add(new THREE.BoxGeometry(0.28, 0.11, 0.49), L, 0.285); add(new THREE.BoxGeometry(0.28, 0.11, 0.49), Rr, -0.285);
+  return { L, Rr };
+}
+const BUST_TEX = (() => { const c = document.createElement('canvas'); c.width = 512; c.height = 160; const g = c.getContext('2d');
+  g.translate(256, 80); g.rotate(-0.12); g.fillStyle = '#fff'; g.fillRect(-236, -58, 472, 116); g.fillStyle = '#d41f2a'; g.fillRect(-226, -48, 452, 96);
+  g.fillStyle = '#fff'; g.font = 'italic 900 86px system-ui'; g.textAlign = 'center'; g.fillText('BUSTED!', 0, 30); return new THREE.CanvasTexture(c); })();
+function bustSprite() { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: BUST_TEX, depthTest: false, transparent: true })); s.renderOrder = 35; s.visible = false; return s; }
 const racers = R.runs.map((r, i) => {
-  const car = buildCar(CARS[r.car], r.paint); world.add(car.root);
+  const pol = PU && r.role === 'police', car = buildCar(CARS[modelOf(r)], pol ? undefined : r.paint); world.add(car.root);
+  if (pol) car.root.scale.setScalar(CARS[r.car].spec.length / CARS.police.spec.length);   // the game draws it at the target car's length
   car.shadow.scale.set(0.9, 0.9, 1);
   const tc = document.createElement('canvas'); tc.width = TAG_W; tc.height = TAG_H;
   const tag = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(tc), depthTest: false, transparent: true }));
@@ -303,8 +497,9 @@ const racers = R.runs.map((r, i) => {
   for (let k = 0; k < n; k++) lp.set([r.x[k], r.y[k] + 0.3 + i * 0.05, r.z[k]], k * 3);
   const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.BufferAttribute(lp, 3));
   const line = new THREE.Line(lg, new THREE.LineDashedMaterial({ color: new THREE.Color(TAGC[i]), dashSize: 2.5, gapSize: 1.8 })); line.computeLineDistances(); line.visible = false; world.add(line);
-  const P = { r, car, tag, tc, label: [String(i + 1), r.name], tkey: '', line, n, wr: CARS[r.car].spec.wheelRadius || 0.3, roll: 0, i, d: Object.fromEntries(DISP.map((o) => [o.key, o.on])), dl: null };
+  const P = { r, car, tag, tc, label: [PU ? (pol ? 'P' : 'T') : String(i + 1), r.name], pol, tkey: '', line, n, wr: CARS[r.car].spec.wheelRadius || 0.3, roll: 0, i, d: Object.fromEntries(DISP.map((o) => [o.key, o.on])), dl: null };
   if (NIGHT) { car.flares.forEach((f) => f.material.opacity = 0.9); car.glows.forEach((f) => f.material.opacity = 0.8); }
+  if (pol) { P.bar = lightbar(car); P.bust = bustSprite(); world.add(P.bust); }
   drawTag(P, 0, 0); return P;
 });
 // inputs and skid flags per frame (older bakes have none: guess throttle from speed, skids from slip)
@@ -337,29 +532,21 @@ const markU = { uT: { value: -1e9 }, uHid: { value: new Array(8).fill(0) } };   
 
 /* ---------- sound: the game's own engine and tyre synth, one per car, placed where the car is ---------- */
 const SND0 = { note: 3, gears: 5, gearSpan: 1.02, revLimit: 7050, accel: 30, topSpeed: 68, bangs: 1 };
-const AU = { ctx: null, on: true, out: null, bang: null };
 function sfxFor(P) {
   const c = AU.ctx, S = P.r.snd || SND0;
   if (P.sfx) P.sfx.stop();
   P.sfx = makeSfx(c, P.pan, { note: S.note, tops: gearTops(S), redline: S.revLimit, vol: 0, bangsOn: !!S.bangs, bangs: AU.bang ? { up: AU.bang } : null, t0: c.currentTime });
 }
-function audioInit() {
-  if (AU.ctx) { if (AU.ctx.state === 'suspended') AU.ctx.resume(); return; }
-  const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
-  try { AU.ctx = new AC(); } catch (e) { return; }
-  AU.born = performance.now();   // the tap that starts sound must not also mute it
-  AU.out = AU.ctx.createGain(); AU.out.gain.value = 1.2; AU.out.connect(AU.ctx.destination);
+function audioInit() { audioG(); }
+function audioAttach(re) {   // v0.7: this replay's cars on the shared audio context (re: rebuild after the gearshift bang loads)
+  if (!AU.ctx) return;
   for (const P of racers) {
-    P.pan = AU.ctx.createPanner(); P.pan.panningModel = 'HRTF'; P.pan.distanceModel = 'inverse'; P.pan.rolloffFactor = 1; P.pan.maxDistance = 50;
-    P.pan.connect(AU.out); sfxFor(P);
+    if (!P.pan) { P.pan = AU.ctx.createPanner(); P.pan.panningModel = 'HRTF'; P.pan.distanceModel = 'inverse'; P.pan.rolloffFactor = 1; P.pan.maxDistance = 50; P.pan.connect(AU.out); sfxFor(P); }
+    else if (re) sfxFor(P);
   }
   audioScale();
-  try { const s = atob(BANG_B64), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i);
-    AU.ctx.decodeAudioData(u.buffer, (b) => { AU.bang = b; racers.forEach(sfxFor); }, () => {}); } catch (e) {}
 }
-function audioScale() { if (AU.ctx) racers.forEach((P) => P.pan.refDistance = 60 * place.k); }   // full volume within ~60 game metres of a car
-addEventListener('pointerdown', audioInit, true);
-document.addEventListener('visibilitychange', () => { if (AU.ctx) document.hidden ? AU.ctx.suspend() : AU.ctx.resume(); });
+function audioScale() { if (AU.ctx) racers.forEach((P) => { if (P.pan) P.pan.refDistance = 60 * place.k; }); }   // full volume within ~60 game metres of a car
 const _v = new THREE.Vector3(), _q = new THREE.Quaternion(), _f = new THREE.Vector3(), _u = new THREE.Vector3();
 function setAP(par, x, y, z) { if (par.positionX) { par.positionX.value = x; par.positionY.value = y; par.positionZ.value = z; } else par.setPosition(x, y, z); }
 function audioTick() {
@@ -392,7 +579,12 @@ const fmt = (s) => (s < 0 ? '-' : '') + Math.floor(Math.abs(s) / 60) + ':' + (Ma
 // time gap to the fastest run (runs come best first) at the same distance into the lap; its final gap once finished
 let deltaAt = 0;
 function deltaOf(P) {
-  const ref = racers[0]; if (P === ref) return 'REF';
+  const ref = racers[0]; if (P === ref) return PU ? 'TARGET' : 'REF';
+  if (PU) {   // police: waiting out the head start, then the live gap to the target at the same spot, then BUSTED
+    if (pb.t < P.r.gap) return 'WAIT ' + (P.r.gap - pb.t).toFixed(1);
+    if (pb.t >= P.r.lapT) return 'BUSTED';
+    return P.prog > 0 ? Math.round((pb.t - timeAt(ref.r, P.prog)) * 100) / 100 : null;
+  }
   if (pb.t < 0 || P.prog <= 0) return null;
   if (pb.t >= P.r.lapT) return Math.round((P.r.lapT - ref.r.lapT) * 100) / 100;
   return Math.round((pb.t - timeAt(ref.r, P.prog)) * 100) / 100;
@@ -425,6 +617,12 @@ function poseCars(dt) {
       const cb = Math.cos(th), sb = Math.sin(th), back2 = -1.2, side = (Math.random() < 0.5 ? -1 : 1) * 0.75;
       puff(x + cb * back2 - sb * side, y, z + sb * back2 + cb * side);
     }
+    if (P.bar) {   // lights on while chasing (from the release to the contact)
+      const on = pb.t >= P.r.gap && pb.t < P.r.lapT, ph = (performance.now() / 500) % 1;
+      P.bar.L.color.setHex(on && ph < 0.5 ? 0xff2a3a : 0x5a1414); P.bar.Rr.color.setHex(on && ph >= 0.5 ? 0xff2a3a : 0x5a1414);
+      const bt = pb.t - P.r.lapT; P.bust.visible = P.d.show && bt >= 0 && bt < 3;
+      if (P.bust.visible) { const k = bt < 0.25 ? 0.6 + bt * 1.6 : 1, w = P.tag.scale.x * 1.5 * k; P.bust.scale.set(w, w * 160 / 512, 1); P.bust.position.set(x, y + 0.18 + tagLift * 1.9, z); }
+    }
     P.t = pb.t;
   }
   markU.uT.value = pb.t;
@@ -437,6 +635,12 @@ function timeAt(r, d) {   // when run r reached distance d into its lap (s, lap 
   return (lo + (d - a[lo]) / ((a[hi] - a[lo]) || 1)) / HZ - r.lapStart;
 }
 function boardRows() {
+  if (PU) return racers.map((P) => { const r = P.r; let tm;   // v0.7 Pursuit: target first, then each police car
+    if (!P.pol) tm = pb.t >= r.lapT ? 'FIN ' + fmt(r.lapT) : fmt(Math.max(0, pb.t));
+    else if (pb.t < r.gap) tm = 'wait ' + (r.gap - pb.t).toFixed(1);
+    else if (pb.t >= r.lapT) tm = 'BUSTED ' + fmt(r.lapT - r.gap);
+    else { const d = P.prog > 0 ? pb.t - timeAt(racers[0].r, P.prog) : null; tm = d === null ? '–' : '+' + Math.max(0, d).toFixed(2); }
+    return [P.label[0], r.name, tm, TAGC[P.i]]; });
   const rows = racers.map((P) => { const lt = P.r.lapT, done = pb.t >= lt; return { P, done, lt, prog: done ? 1e6 - lt : P.prog }; });
   rows.sort((a, b) => b.prog - a.prog);
   const lead = rows[0];
@@ -464,7 +668,7 @@ function applyScale() {
 applyScale();
 
 /* ---------- wrist panel (XR): buttons, time readout, a draggable time slider, and the display grid when it's open ---------- */
-const PW = 640, PH0 = 300, NC = racers.length;
+const PW = 640, PH0 = 296, NC = racers.length;
 const GRID = { y: PH0 + 4, head: 46, row: 54, lw: 132 }; GRID.cw = (PW - 16 - GRID.lw) / NC;
 const PHMAX = GRID.y + GRID.head + DISP.length * GRID.row + 40;
 const pc = document.createElement('canvas'); pc.width = PW; pc.height = PHMAX;
@@ -477,8 +681,11 @@ function panelSize() {   // the panel grows upwards from the wrist when the grid
   PH = dispOpen ? PHMAX : PH0; pmesh.scale.y = PH / PHMAX; ptex.repeat.set(1, PH / PHMAX); ptex.offset.set(0, 1 - PH / PHMAX);
 }
 panelSize();
-const BTN = () => ['⏪ REWIND', pb.playing && pb.dir > 0 ? '❚❚ PAUSE' : '▶ PLAY', SPEEDS[pb.speedIdx] + '× SPEED', SIZES[place.sizeIdx].label + ' SIZE', '▦ DISPLAY', 'EXIT'];
-const SL = { x: 24, y: 214, w: PW - 48, h: 44 }, SND_X = 330, SND_W = 140, BW = 98, BS = 104;
+// v0.7: two rows of four; ids: 0 rewind, 1 play, 2 speed, 3 size, 4 display, 5 loop, 6 replays (the picker), 8 exit (7 sound, 9 slider)
+const ROWS = [[0, 1, 2, 3], [4, 5, 6, 8]], BY = [58, 128], BH = 62, BW = 150, BS = 156;
+const BTN = (id) => [pb.dir < 0 && pb.playing ? '⏩ FORWARD' : '⏪ REWIND', pb.playing && pb.dir > 0 ? '❚❚ PAUSE' : '▶ PLAY', SPEEDS[pb.speedIdx] + '× SPEED', SIZES[place.sizeIdx].label + ' SIZE',
+  '▦ DISPLAY', LOOP ? '🔁 LOOP ON' : '🔁 LOOP OFF', '☰ REPLAYS', '', 'EXIT'][id];
+const SL = { x: 24, y: 226, w: PW - 48, h: 44 }, SND_X = 330, SND_W = 140;
 let panelHover = -1;
 const shortName = (t, n) => t.length > n ? t.slice(0, n - 1) + '…' : t;
 function drawPanel() {
@@ -488,18 +695,18 @@ function drawPanel() {
   g.fillStyle = '#f3f1ea'; g.font = '800 28px ui-monospace, monospace'; g.textAlign = 'right'; g.fillText(fmt(pb.t), PW - 20, 38); g.textAlign = 'center';
   g.fillStyle = panelHover === 7 ? '#e8402f' : AU.on ? '#2b3142' : '#4a2228'; g.beginPath(); g.roundRect(SND_X, 10, SND_W, 38, 19); g.fill();
   g.fillStyle = '#f3f1ea'; g.font = '800 19px system-ui'; g.fillText(AU.on ? '🔊 SOUND' : '🔇 MUTED', SND_X + SND_W / 2, 36);
-  BTN().forEach((t, i) => {
-    const x = 8 + i * BS, act = (i === 0 && pb.dir < 0 && pb.playing) || (i === 1 && !pb.playing) || (i === 4 && dispOpen);
-    g.fillStyle = panelHover === i ? '#e8402f' : act ? '#7a2a22' : i === 5 ? '#4a2228' : '#2b3142'; g.beginPath(); g.roundRect(x, 58, BW, 100, 14); g.fill();
-    g.fillStyle = '#f3f1ea'; g.font = '800 19px system-ui'; const [a, ...b] = t.split(' '); if (b.length) { g.fillText(a, x + BW / 2, 100); g.fillText(b.join(' '), x + BW / 2, 128); } else g.fillText(a, x + BW / 2, 115);
-  });
+  ROWS.forEach((row, ry) => row.forEach((id, c) => {
+    const x = 8 + c * BS, y = BY[ry], act = (id === 0 && pb.dir < 0 && pb.playing) || (id === 1 && !pb.playing) || (id === 4 && dispOpen);
+    g.fillStyle = panelHover === id ? '#e8402f' : act ? '#7a2a22' : id === 5 && LOOP ? '#2f7a3a' : id === 8 ? '#4a2228' : '#2b3142'; g.beginPath(); g.roundRect(x, y, BW, BH, 14); g.fill();
+    g.fillStyle = '#f3f1ea'; g.font = '800 20px system-ui'; g.fillText(BTN(id), x + BW / 2, y + 39);
+  }));
   // slider: lap markers for each driver, then the handle
   g.fillStyle = panelHover === 9 ? '#3a4058' : '#2b3142'; g.beginPath(); g.roundRect(SL.x, SL.y, SL.w, SL.h, 22); g.fill();
   const fx = (t) => SL.x + 22 + (SL.w - 44) * (t - T0) / (T1 - T0);
   g.fillStyle = '#f3f1ea'; g.globalAlpha = .4; g.fillRect(fx(0) - 1, SL.y + 6, 2, SL.h - 12); g.globalAlpha = 1;
   racers.forEach((P) => { g.fillStyle = TAGC[P.i]; g.fillRect(fx(P.r.lapT) - 2, SL.y + 6, 4, SL.h - 12); });
   g.fillStyle = '#e8402f'; g.beginPath(); g.arc(fx(pb.t), SL.y + SL.h / 2, 17, 0, 7); g.fill();
-  g.fillStyle = '#f3f1ea'; g.globalAlpha = .7; g.font = '600 17px system-ui'; g.fillText('Point and hold the trigger on the bar to scrub · thumbstick scrubs too', PW / 2, 190); g.globalAlpha = 1;
+  g.fillStyle = '#f3f1ea'; g.globalAlpha = .7; g.font = '600 17px system-ui'; g.fillText('Point and hold the trigger on the bar to scrub · thumbstick scrubs too', PW / 2, 214); g.globalAlpha = 1;
   if (dispOpen) {   // display grid: a column per replay, a row per item; green blob on, grey off
     const y0 = GRID.y, cx = (c) => 8 + GRID.lw + (c + 0.5) * GRID.cw;
     g.fillStyle = '#1d2230'; g.beginPath(); g.roundRect(8, y0, PW - 16, PH - y0 - 8, 16); g.fill();
@@ -523,7 +730,7 @@ function panelHit(uv) {
   const x = uv.x * PW, y = (1 - uv.y) * PH;
   if (y >= 6 && y <= 52 && x >= SND_X - 6 && x <= SND_X + SND_W + 6) return 7;
   if (y >= SL.y - 12 && y <= SL.y + SL.h + 12) return 9;
-  if (y >= 58 && y <= 158) return Math.max(0, Math.min(5, Math.floor((x - 8 + (BS - BW) / 2) / BS)));
+  for (let ry = 0; ry < 2; ry++) if (y >= BY[ry] - 3 && y <= BY[ry] + BH + 3) return ROWS[ry][Math.max(0, Math.min(3, Math.floor((x - 8 + (BS - BW) / 2) / BS)))];
   if (dispOpen && y >= GRID.y + GRID.head && y < GRID.y + GRID.head + DISP.length * GRID.row) {
     const r = Math.floor((y - GRID.y - GRID.head) / GRID.row); if (x < 8 + GRID.lw) return 109 + r * 10;
     const c = Math.floor((x - 8 - GRID.lw) / GRID.cw); if (c >= 0 && c < NC) return 100 + r * 10 + c;
@@ -548,7 +755,9 @@ function pressBtn(i) {
   else if (i === 2) pb.speedIdx = (pb.speedIdx + 1) % SPEEDS.length;
   else if (i === 3) setSize((place.sizeIdx + 1) % SIZES.length);
   else if (i === 4) { dispOpen = !dispOpen; panelSize(); }
-  else if (i === 5) { const s = renderer.xr.getSession(); if (s) s.end(); }
+  else if (i === 5) { LOOP = !LOOP; try { localStorage.setItem('pgLoop', LOOP ? '1' : '0'); } catch (e) {} }
+  else if (i === 6) { openPicker(); }
+  else if (i === 8) { const s = renderer.xr.getSession(); if (s) s.end(); }
   else if (i === 7) { if (!(AU.born && performance.now() - AU.born < 500)) AU.on = !AU.on; audioInit(); }
   syncButtons(); drawPanel();
 }
@@ -559,35 +768,6 @@ function setSize(n) {
 }
 
 /* ---------- XR ---------- */
-const st = { xr: null, needsStart: false, surfaceY: 0.74, held: null, scrubbing: null };
-function setMsg(t) { $('msg').textContent = t; }
-const inputs = [], cmf = new XRControllerModelFactory(), hmf = new XRHandModelFactory();
-const reticleGeo = new THREE.RingGeometry(0.02, 0.028, 32).rotateX(-Math.PI / 2);
-for (let i = 0; i < 2; i++) {
-  const ray = renderer.xr.getController(i), grip = renderer.xr.getControllerGrip(i), hand = renderer.xr.getHand(i);
-  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -1)]), new THREE.LineBasicMaterial({ color: 0xf3f1ea, transparent: true, opacity: .55 }));
-  line.scale.z = 3; ray.add(line);
-  const cmodel = cmf.createControllerModel(grip); grip.add(cmodel);
-  const hmodel = hmf.createHandModel(hand, 'mesh'); hand.add(hmodel);
-  const reticle = new THREE.Mesh(reticleGeo, new THREE.MeshBasicMaterial({ color: 0xe8402f })); reticle.visible = false; reticle.matrixAutoUpdate = false;
-  scene.add(ray, grip, hand, reticle);
-  const inp = { i, ray, grip, hand, line, cmodel, hmodel, reticle, src: null, hts: null, hit: null, btn: [] };
-  inputs.push(inp);
-  ray.addEventListener('connected', (e) => { inp.src = e.data; requestHitTest(inp); });
-  ray.addEventListener('disconnected', () => { if (inp.hts) inp.hts.cancel(); inp.src = null; inp.hts = null; inp.hit = null; if (st.held === inp) st.held = null; if (st.scrubbing === inp) st.scrubbing = null; });
-  ray.addEventListener('selectstart', () => onPress(inp));
-  ray.addEventListener('selectend', () => { if (st.scrubbing === inp) { st.scrubbing = null; pb.scrub = false; } if (st.held === inp) st.held = null; });
-  ray.addEventListener('squeezestart', () => onPress(inp, true));
-  ray.addEventListener('squeezeend', () => { if (st.held === inp) st.held = null; });
-}
-async function requestHitTest(inp) { const s = renderer.xr.getSession(); if (!s || !inp.src || !s.requestHitTestSource) return; try { inp.hts = await s.requestHitTestSource({ space: inp.src.targetRaySpace }); } catch (e) { inp.hts = null; } }
-const isHand = (inp) => !!(inp.src && inp.src.hand);
-const tmpQ = new THREE.Quaternion(), raycaster = new THREE.Raycaster();
-function aim(inp) { inp.ray.updateMatrixWorld(); tmpQ.setFromRotationMatrix(inp.ray.matrixWorld); raycaster.ray.origin.setFromMatrixPosition(inp.ray.matrixWorld); raycaster.ray.direction.set(0, 0, -1).applyQuaternion(tmpQ); return raycaster; }
-function holdPoint(inp) {
-  if (isHand(inp)) { const j = inp.hand.joints, a = j['index-finger-tip'], b = j['thumb-tip']; if (!a || !b) return null; return a.getWorldPosition(new THREE.Vector3()).add(b.getWorldPosition(new THREE.Vector3())).multiplyScalar(0.5); }
-  return inp.grip.getWorldPosition(new THREE.Vector3());
-}
 const baseBox = () => { const b = new THREE.Box3(); const hx = SX * place.k / 2 + 0.06, hz = SZ * place.k / 2 + 0.06, h = (yMax - BASE + 12) * place.k;
   const c = new THREE.Vector3(-hx, -0.05, -hz), d = new THREE.Vector3(hx, h, hz); b.set(c, d); return b; };
 function nearBase(p) { const l = dio.worldToLocal(p.clone()).multiplyScalar(place.k); return baseBox().containsPoint(l); }
@@ -605,19 +785,6 @@ function onPress(inp, squeeze) {
   const { p: hp } = headPose(); dio.rotation.y = Math.atan2(hp.x - pt.x, hp.z - pt.z);   // long side towards you
   setMsg('Placed. Grip the base to move or turn it.');
 }
-function handYaw(inp) { const q = isHand(inp) && inp.hand.joints['wrist'] ? inp.hand.joints['wrist'].getWorldQuaternion(new THREE.Quaternion()) : inp.grip.getWorldQuaternion(new THREE.Quaternion()); return new THREE.Euler().setFromQuaternion(q, 'YXZ').y; }
-function headPose() { const cam = renderer.xr.isPresenting ? renderer.xr.getCamera() : camera; const p = cam.getWorldPosition(new THREE.Vector3()), d = new THREE.Vector3(); cam.getWorldDirection(d); d.y = 0; if (d.lengthSq() < 1e-6) d.set(0, 0, -1); d.normalize(); return { p, d }; }
-async function startXR(kind) {
-  audioInit(); exitView();
-  try {
-    const s = await navigator.xr.requestSession(kind === 'mr' ? 'immersive-ar' : 'immersive-vr', { requiredFeatures: ['local-floor'], optionalFeatures: ['hand-tracking', 'hit-test'] });
-    renderer.xr.setReferenceSpaceType('local-floor'); await renderer.xr.setSession(s);
-    st.xr = kind; st.needsStart = true; pins.visible = false; scene.background = kind === 'mr' ? null : BG; room.visible = kind === 'vr'; table.visible = kind === 'vr';
-    inputs.forEach((inp) => { inp.cmodel.visible = kind === 'vr'; inp.hmodel.visible = kind === 'vr'; });
-    s.addEventListener('end', () => { st.xr = null; pins.visible = viewsOn; setTimeout(sizePins); scene.background = BG; room.visible = true; table.visible = false; pmesh.visible = false; inputs.forEach((x) => x.reticle.visible = false); previewPose(); });
-    inputs.forEach(requestHitTest);
-  } catch (e) { setMsg('Could not start ' + kind.toUpperCase() + ': ' + e.message); }
-}
 function firstXRFrame() {
   const { p, d } = headPose(); setSize(0);
   const at = p.clone().addScaledVector(d, 0.9);
@@ -631,7 +798,13 @@ function previewPose() {
   dio.position.set(0, 0, 0); dio.rotation.set(0, 0, 0); place.sizeIdx = 0; place.k = SIZES[0].k; applyScale();
   const far = Math.max(1, 1.5 / camera.aspect); orbit.target.set(0, 0.12, 0); camera.position.set(0.55 * far, 0.95 * far, 1.35 * far); orbit.update();
 }
-previewPose();
+function adoptXR(K) {   // v0.7: a replay picked in VR goes where the last board was, at the same size
+  setSize(K ? Math.min(K.sizeIdx, SIZES.length - 1) : 0);
+  if (K) { dio.position.copy(K.pos); dio.rotation.y = K.rotY; st.placed = true; } else firstXRFrame();
+  pb.t = T0; pb.playing = true; pb.dir = 1;
+  setMsg(R.title);
+}
+if (st.xr) adoptXR(keep); else previewPose();
 
 // tags of cars running close together stack on screen instead of overlapping (worked out from the view each frame)
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _up = new THREE.Vector3();
@@ -758,17 +931,17 @@ $('bNext').onclick = () => view.mode === 'spot' ? goSpot(view.spot + 1) : view.m
   const cv = renderer.domElement, pick = new THREE.Raycaster(), ndc = new THREE.Vector2(), L = view.look, pts = new Map(), own = () => view.mode === 'spot' || view.mode === 'roof';
   let pinch = null;
   const gap = () => { const [a, b] = [...pts.values()]; return Math.hypot(a.x - b.x, a.y - b.y) || 1; };
-  cv.addEventListener('pointerdown', (e) => { pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  on(cv, 'pointerdown', (e) => { pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pts.size === 2) { L.on = false; L.multi = true; pinch = { d: gap(), fov: camera.fov }; return; }
     L.on = true; L.multi = false; L.id = e.pointerId; L.x0 = L.x = e.clientX; L.y0 = L.y = e.clientY; L.t0 = performance.now(); });
-  cv.addEventListener('pointermove', (e) => { const q = pts.get(e.pointerId); if (q) { q.x = e.clientX; q.y = e.clientY; }
+  on(cv, 'pointermove', (e) => { const q = pts.get(e.pointerId); if (q) { q.x = e.clientX; q.y = e.clientY; }
     if (pinch && pts.size === 2) { if (own()) setFov(pinch.fov * pinch.d / gap()); return; }
     if (!L.on || e.pointerId !== L.id) return;
     if (own()) { const k = 0.005 * camera.fov / 60; view.yaw += (e.clientX - L.x) * k; view.pitch = Math.max(-1.35, Math.min(1.35, view.pitch + (e.clientY - L.y) * k)); }
     L.x = e.clientX; L.y = e.clientY; });
   const up = (e) => { pts.delete(e.pointerId); if (pts.size < 2) pinch = null; };
-  cv.addEventListener('pointercancel', (e) => { up(e); L.on = false; });
-  cv.addEventListener('pointerup', (e) => { up(e); if (!L.on || e.pointerId !== L.id) return; L.on = false;
+  on(cv, 'pointercancel', (e) => { up(e); L.on = false; });
+  on(cv, 'pointerup', (e) => { up(e); if (!L.on || e.pointerId !== L.id) return; L.on = false;
     if (L.multi || Math.hypot(e.clientX - L.x0, e.clientY - L.y0) > 8 || performance.now() - L.t0 > 450 || renderer.xr.isPresenting) return;
     ndc.set(e.clientX / innerWidth * 2 - 1, -e.clientY / innerHeight * 2 + 1); pick.setFromCamera(ndc, camera);
     if (pins.visible) { const h = pick.intersectObjects(pins.children, false)[0]; if (h) return goSpot(h.object.userData.spot); }
@@ -776,15 +949,16 @@ $('bNext').onclick = () => view.mode === 'spot' ? goSpot(view.spot + 1) : view.m
     const live = racers.filter((P) => P.d.show && !(view.mode === 'roof' && P.i === view.car)), objs = live.flatMap((P) => [P.car.root, P.tag]), h = pick.intersectObjects(objs, true)[0];
     let P = null; if (h) { let o = h.object; while (o && !objs.includes(o)) o = o.parent; P = live.find((Q) => Q.car.root === o || Q.tag === o); }
     if (P) pickCar(P.i); else exitView(); });
-  cv.addEventListener('wheel', (e) => { if (own()) setFov(camera.fov * (1 + e.deltaY * 0.001)); }, { passive: true });
+  on(cv, 'wheel', (e) => { if (own()) setFov(camera.fov * (1 + e.deltaY * 0.001)); }, { passive: true });
 }
 
 /* ---------- per frame ---------- */
 const clock = new THREE.Clock();
 let boardT = 0;
-renderer.setAnimationLoop((now, frame) => {
+const frameFn = (now, frame) => {
   const dt = Math.min(0.05, clock.getDelta());
   if (frame && st.needsStart) { st.needsStart = false; firstXRFrame(); }
+  pmesh.visible = !!st.xr && !PK.open;
   let stick = 0;
   if (frame) {
     const ref = renderer.xr.getReferenceSpace();
@@ -804,14 +978,14 @@ renderer.setAnimationLoop((now, frame) => {
     const L = inputs.find((x) => x.src && x.src.handedness === 'left') || inputs.find((x) => x.src);
     if (L) { const an = isHand(L) ? L.hand.joints['wrist'] : L.grip; if (an) { const ap = an.getWorldPosition(new THREE.Vector3()); pmesh.position.copy(ap).add(new THREE.Vector3(0, 0.06, 0)); pmesh.lookAt(headPose().p); } }
     let hv = -1;
-    for (const inp of inputs) { if (!inp.src || inp === L) continue; const h = aim(inp).intersectObject(pmesh)[0]; if (h) { hv = panelHit(h.uv); if (st.scrubbing === inp) pb.t = sliderT(h.uv); } }
+    for (const inp of inputs) { if (!inp.src || inp === L || PK.open) continue; const h = aim(inp).intersectObject(pmesh)[0]; if (h) { hv = panelHit(h.uv); if (st.scrubbing === inp) pb.t = sliderT(h.uv); } }
     if (hv !== panelHover) { panelHover = hv; drawPanel(); }
   }
   // time
   const before = pb.t;
   if (stick) { pb.t += stick * 6 * dt; pb.scrub = true; } else if (!st.scrubbing && !scrubbing2D) pb.scrub = false;
   if (pb.playing && !pb.scrub) pb.t += dt * SPEEDS[pb.speedIdx] * pb.dir;
-  if (pb.t >= T1) { pb.t = T1; if (pb.dir > 0) { pb.playing = false; syncButtons(); } }
+  if (pb.t >= T1) { pb.t = T1; if (pb.dir > 0) { if (LOOP && pb.playing && !pb.scrub) pb.t = T0; else { pb.playing = false; syncButtons(); } } }   // v0.7 Loop: start again (T1 is 2.5 s after the last finish)
   if (pb.t <= T0) { pb.t = T0; if (pb.dir < 0) { pb.dir = 1; pb.playing = false; syncButtons(); } }
   poseCars(pb.t - before);
   audioTick();
@@ -820,7 +994,7 @@ renderer.setAnimationLoop((now, frame) => {
   if (!renderer.xr.isPresenting) { if (view.mode === 'board') orbit.update(); else viewCam(); }
   layoutTags();
   renderer.render(scene, camera);
-});
+};
 
 /* ---------- timing board: on the page, and a little tower on the diorama ---------- */
 const bc = document.createElement('canvas'); bc.width = 320; bc.height = 40 + 34 * racers.length; const btex = new THREE.CanvasTexture(bc);
@@ -836,7 +1010,7 @@ function updateBoards() {
   if (key === lastBoard) return; lastBoard = key;
   $('board').textContent = rows.map((r) => r[0] + ' ' + r[1].padEnd(8) + ' ' + r[2]).join('\n');
   const g = bc.getContext('2d'); g.clearRect(0, 0, bc.width, bc.height); g.fillStyle = 'rgba(16,19,28,.92)'; g.beginPath(); g.roundRect(0, 0, bc.width, bc.height, 16); g.fill();
-  g.fillStyle = '#e8402f'; g.font = 'italic 900 22px system-ui'; g.fillText('LAP', 14, 29); g.fillStyle = '#f3f1ea'; g.font = '800 22px ui-monospace, monospace'; g.textAlign = 'right'; g.fillText(fmt(pb.t), bc.width - 14, 29); g.textAlign = 'left';
+  g.fillStyle = '#e8402f'; g.font = 'italic 900 22px system-ui'; g.fillText(PU ? 'PURSUIT' : 'LAP', 14, 29); g.fillStyle = '#f3f1ea'; g.font = '800 22px ui-monospace, monospace'; g.textAlign = 'right'; g.fillText(fmt(pb.t), bc.width - 14, 29); g.textAlign = 'left';
   rows.forEach((r, k) => { const y = 40 + k * 34; g.fillStyle = r[3]; g.fillRect(10, y + 4, 26, 26); g.fillStyle = '#10131c'; g.font = '900 18px system-ui'; g.fillText(r[0], 17, y + 24);
     g.fillStyle = '#f3f1ea'; g.font = '700 19px system-ui'; g.fillText(r[1], 46, y + 24); g.font = '700 17px ui-monospace, monospace'; g.textAlign = 'right'; g.fillText(r[2], bc.width - 12, y + 24); g.textAlign = 'left'; });
   btex.needsUpdate = true;
@@ -849,17 +1023,18 @@ function updateBoards() {
 let scrubbing2D = false;
 function syncButtons() {
   $('bPlay').textContent = pb.playing && pb.dir > 0 ? '❚❚ Pause' : '▶ Play';
-  $('bRew').classList.toggle('on', pb.playing && pb.dir < 0); $('bDisp').classList.toggle('on', pageDisp); $('bSnd').textContent = AU.on ? '🔊 Sound' : '🔇 Muted'; $('bSpeed').textContent = SPEEDS[pb.speedIdx] + '×';
+  $('bRew').classList.toggle('on', pb.playing && pb.dir < 0); $('bDisp').classList.toggle('on', pageDisp); $('bSnd').textContent = AU.on ? '🔊 Sound' : '🔇 Muted'; $('bSpeed').textContent = SPEEDS[pb.speedIdx] + '×'; $('bLoop').classList.toggle('on', LOOP);
 }
 $('bRew').onclick = () => pressBtn(0);
 $('bPlay').onclick = () => pressBtn(1);
 $('bSpeed').onclick = () => pressBtn(2);
 $('bSnd').onclick = () => pressBtn(7);
+$('bLoop').onclick = () => pressBtn(5);
 
 const tr = $('tRange');
-tr.addEventListener('pointerdown', () => { scrubbing2D = true; pb.scrub = true; });
-tr.addEventListener('input', () => { pb.t = T0 + (T1 - T0) * tr.value / 1000; });
-addEventListener('pointerup', () => { if (scrubbing2D) { scrubbing2D = false; pb.scrub = false; } });
+on(tr, 'pointerdown', () => { scrubbing2D = true; pb.scrub = true; });
+on(tr, 'input', () => { pb.t = T0 + (T1 - T0) * tr.value / 1000; });
+on(window, 'pointerup', () => { if (scrubbing2D) { scrubbing2D = false; pb.scrub = false; } });
 $('tEnd').textContent = fmt(T1);
 let pageDisp = true;   // the page's grid (phone / PC) starts open; the wrist panel's starts closed
 $('bDisp').onclick = () => { pageDisp = !pageDisp; $('disp').hidden = !pageDisp; drawDispHTML(); syncButtons(); };
@@ -870,17 +1045,33 @@ function drawDispHTML() {
   el.innerHTML = '<span></span>' + racers.map((P) => '<button class="dh' + (view.mode !== 'board' && view.car === P.i ? ' on' : '') + '" data-car="' + P.i + '"><i style="background:' + TAGC[P.i] + '"></i>' + shortName(P.r.name, 6) + '</button>').join('') +
     DISP.map((o, r) => '<button class="dl" data-r="' + r + '" data-c="9">' + o.label + '</button>' + racers.map((P, c) => '<button class="db' + (P.d[o.key] ? ' on' : '') + '" data-r="' + r + '" data-c="' + c + '" aria-label="' + o.label + ' ' + P.r.name + '"></button>').join('')).join('');
 }
-$('disp').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.car) pickCar(+b.dataset.car); else toggleDisp(+b.dataset.r, +b.dataset.c); });
-$('bMR').onclick = () => startXR('mr'); $('bVR').onclick = () => startXR('vr');
-if (navigator.xr && !EMBED) {
-  navigator.xr.isSessionSupported('immersive-ar').then((ok) => $('bMR').hidden = !ok).catch(() => {});
-  navigator.xr.isSessionSupported('immersive-vr').then((ok) => $('bVR').hidden = !ok).catch(() => {});
-}
-addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+on($('disp'), 'click', (e) => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.car) pickCar(+b.dataset.car); else toggleDisp(+b.dataset.r, +b.dataset.c); });
 camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
 syncButtons(); drawPanel(); drawDispHTML(); updateBoards();
 syncView();
-window.RP = { SPOTS, view, goSpot, goRoof, exitView, pins, pb, racers, dio, place, setSize, pressBtn, T0, T1, camera, orbit, AU, markU, DISP, drawPanel, pc, pmesh, panelHit };   // test hook
+window.RP = { sceneKids: () => scene.children.length, goFollow, SPOTS, view, goSpot, goRoof, exitView, pins, pb, racers, dio, place, setSize, pressBtn, T0, T1, camera, orbit, AU, markU, DISP, drawPanel, pc, pmesh, panelHit };   // test hook
+if (st.xr) { scene.background = st.xr === 'mr' ? null : BG; room.visible = st.xr === 'vr'; pins.visible = false; }
+audioAttach();
+return {
+  frame: frameFn, onPress, pmesh,
+  selectEnd(inp) { if (st.scrubbing === inp) { st.scrubbing = null; pb.scrub = false; } },
+  beforeXR() { exitView(); },
+  xrStart() { pins.visible = false; },
+  xrEnd() { pins.visible = viewsOn; setTimeout(sizePins); pmesh.visible = false; previewPose(); },
+  audioAttach,
+  keep() { return { pos: dio.position.clone(), rotY: dio.rotation.y, sizeIdx: place.sizeIdx }; },
+  dispose() {
+    OFF.forEach((f) => f());
+    for (const P of racers) { try { if (P.sfx) P.sfx.stop(); if (P.pan) P.pan.disconnect(); } catch (e) {} }
+    const gone = scene.children.filter((o) => !OWN0.has(o));
+    for (const o of gone) { scene.remove(o); o.traverse((n) => { if (n.geometry) n.geometry.dispose(); const ms = Array.isArray(n.material) ? n.material : n.material ? [n.material] : [];
+      for (const m of ms) { for (const k of ['map', 'alphaMap', 'emissiveMap']) if (m[k] && m[k] !== BUST_TEX) m[k].dispose(); m.dispose(); } }); }
+    BUST_TEX.dispose(); renderer.renderLists.dispose();
+    st.held = null; st.scrubbing = null; st.placed = false;
+  },
+};
+}
+CUR = await load(new URLSearchParams(location.search), null).catch((e) => { console.warn(e); return null; });
 console.log('Replay diorama ' + VERSION);
 </script>
 </body>

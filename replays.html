@@ -41,6 +41,10 @@
   .cells span.b, .cells span.b.x { opacity: .38; filter: grayscale(1); box-shadow: none; border-style: dashed; cursor: default; background: var(--mp2); }   /* no record set: greyed out, not a link */
   .row.dly { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; } .row.dly .t { flex: 1 1 180px; margin: 0; }
   .lock { color: var(--mm); font-size: 16px; font-weight: 600; }
+  /* v0.7 Pursuit: card titles and rubber stamps, as the game's Wanted Board */
+  .ct { font: 400 21px 'Bebas Neue', sans-serif; letter-spacing: .05em; border-bottom: 2px solid var(--mi); margin: -2px 0 2px; padding-bottom: 2px; }
+  .stamp { font: 400 15px 'Bebas Neue', sans-serif; letter-spacing: .05em; padding: 1px 7px; border: 2px solid; transform: rotate(-6deg); white-space: nowrap; }
+  .row.off .t, .row.off .stamp { opacity: .5; }
   .bdNote { color: var(--mm); font-size: 14px; font-weight: 600; margin: 0 0 10px; }
   #msg { min-height: 20px; font-size: 16px; font-weight: 700; color: var(--mr); }
   [hidden] { display: none !important; }
@@ -69,12 +73,13 @@
   <p class="bdNote" id="recNote"></p>
   <div class="card" id="pTT"></div>
   <div class="card" id="pDC" hidden></div>
-  <div class="card" id="pPU" hidden><span class="lock">Pursuit replays are coming next: the target and the chaser on the same board, with the catch marked on the time slider.</span></div>
+  <div id="pPU" hidden></div>
   <div class="card"><div class="row dly"><div class="t">Offline demo<small>Mountain Pass · top 3 laps (no sign-in)</small></div><a class="b" href="replay.html?track=touge">Open</a></div>
     <div class="row dly"><div class="t">Pocket Garage<small>Pick up the cars</small></div><a class="b" href="index.html">Garage</a></div></div>
 </main>
 <script type="module">
 import { signedIn, signIn, signOut, dioramaCall, restGet } from './lib/online.js';
+import { pursuitLists } from './lib/catalog.js';
 const $ = (id) => document.getElementById(id), msg = (t) => $('msg').textContent = t || '';
 const TRACKS = await (await fetch('tracks/index.json')).json();
 const trackOf = (key) => TRACKS.find((t) => t.key === key.replace(/_night$/, ''));
@@ -121,6 +126,7 @@ function render() {
   $('signin').hidden = !!s; $('who').hidden = !s; $('whoT').textContent = s ? 'Driving as ' + (s.name || s.email) : '';
   renderTT();
   if (s) loadDailies(); else $('pDC').innerHTML = '<span class="lock">Sign in to see the Daily Challenges.</span>';
+  if (s) loadPursuits(); else $('pPU').innerHTML = '<div class="card"><span class="lock">Sign in to see your Pursuits.</span></div>';
 }
 async function loadDailies() {
   $('pDC').innerHTML = '<span class="lock">Loading…</span>';
@@ -132,6 +138,18 @@ async function loadDailies() {
     const go = !t ? '<span class="lock">track not in the Pocket Garage yet</span>' : today && !d.entered ? '<span class="lock">Drive it first: today opens once you have entered</span>'
       : '<a class="b" href="' + link({ track: t.track, key: d.key, measure: d.measure, scope: 'daily', day: d.day }) + '">Watch</a>';
     return '<div class="row dly"><div class="t">' + d.day + ' · ' + name + '<small>' + what + '</small></div>' + go + '</div>'; }).join('') || '<span class="lock">No Dailies match these filters.</span>';
+}
+// v0.7 Pursuit: my posted bounties (my run and every police car that caught it) and my catches (the target and my police car)
+async function loadPursuits() {
+  $('pPU').innerHTML = '<div class="card"><span class="lock">Loading…</span></div>';
+  const r = await pursuitLists();
+  if (!r.ok) { $('pPU').innerHTML = '<div class="card"><span class="lock">Could not load your Pursuits (' + esc(r.error || '?') + ').</span></div>'; return; }
+  const row = (o) => '<div class="row dly' + (o.off ? ' off' : '') + '"><div class="t">' + esc(o.title) + '<small>' + esc(o.sub) + '</small></div><span class="stamp" style="color:' + o.tagC + '">' + esc(o.tag) + '</span>' +
+    (o.q ? '<a class="b" href="' + link(o.q) + '">▶ 3D</a>' : '<span class="b" style="opacity:.4;box-shadow:none">▶ 3D</span>') + '</div>';
+  const card = (t, list, none) => '<div class="card"><div class="ct">' + t + '</div>' + (list.length ? list.map(row).join('') : '<span class="lock">' + none + '</span>') + '</div>';
+  const old = [...r.mine, ...r.caught].some((o) => o.tag === 'OLD PHYSICS');
+  $('pPU').innerHTML = card('My bounties', r.mine, 'None yet: post a bounty on the Wanted Board in the game.') + card('My captures', r.caught, 'None yet: catch a target on the Wanted Board.') +
+    '<p class="bdNote">Bounties play your whole run plus every police car that caught you. Escapes aren\'t recorded, so they can\'t be replayed.' + (old ? ' Runs from before the current physics (19 Nov) can\'t be re-driven.' : '') + '</p>';
 }
 $('bIn').onclick = async () => { msg('Signing in…'); try { await signIn($('em').value.trim(), $('pw').value); msg(''); await loadRecords(); render(); } catch (e) { msg(e.message); } };
 $('bOut').onclick = () => { signOut(); REC = null; render(); };

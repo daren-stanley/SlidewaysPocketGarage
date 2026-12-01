@@ -13,14 +13,19 @@ CREDITS = {'truena': '"Toyota Corolla AE86 Trueno" by Lexyc16, CC BY 4.0, simpli
            'escort': '"1973 Ford Escort RS1600" by supercarmodels, CC BY 4.0, simplified for Slideways',
            'evo6': '"Mitsubishi Lancer Evolution 6 (www.vecarz.com)" by vecarz, CC BY 4.0, simplified for Slideways',
            'm140': '"2018 BMW M140i" by Ddiaz Design, CC BY 4.0, simplified for Slideways',
-           'c6': '"Corvette C6 zr1" by Black Snow, CC BY 4.0, simplified for Slideways'}
+           'c6': '"Corvette C6 zr1" by Black Snow, CC BY 4.0, simplified for Slideways', 'police': '"2001 Toyota Crown Comfort [S10]" by Kucing Garage, CC BY 4.0, adapted for Slideways'}
 # every car in the game (python3 -I tools/sync_cars.py /path/to/Slideways all)
 if ids == ['all']: ids = re.findall(r"^  '([a-z0-9_]+)':\s*\{", cars, re.M)
 for cid in ids:
-    m = re.search(r"'%s':\s*\{" % cid, cars)
-    end = re.search(r"\n  '[\w]+':\s*\{", cars[m.end():]); blk = cars[m.start():m.end() + (end.start() if end else 4000)]
+    if cid == 'police':   # the Pursuit police interceptor (v0.7): its spec lives in the Pursuit code, not cars.js
+        cars = open(os.path.join(src, 'src/game/13_pursuit.js')).read()
+        m = re.search(r"const POLICE = \{", cars); blk = cars[m.start():m.start() + 600]
+    else:
+        cars = open(os.path.join(src, 'src/game/cars.js')).read()
+        m = re.search(r"'%s':\s*\{" % cid, cars)
+        end = re.search(r"\n  '[\w]+':\s*\{", cars[m.end():]); blk = cars[m.start():m.end() + (end.start() if end else 4000)]
     mdl = re.findall(r"\bmodel:\s*'(\w+)'", blk)[-1]   # the mesh key (the first model: is the display name)
-    data = json.loads(re.search(r'const MODEL_%s = (\{.*?\});\n' % mdl.upper(), models).group(1))
+    data = json.loads(re.search(r'const MODEL_%s = (\{.*?\});[^\n]*\n' % mdl.upper(), models).group(1))
     spec = {}
     block = cars[m.start():m.end() + 2000]
     for k in ['name', 'wheelbase', 'length', 'width', 'height', 'wheelRadius', 'wheelWidth', 'spokes', 'paint', 'paint2', 'wheel', 'lip', 'popups']:
