@@ -214,16 +214,16 @@ function onPress(inp, squeeze) {
     if (box.containsPoint(p)) return grab(inp, m);
   }
   if (squeeze) return;
-  const rc = aim(inp);
+  const ry = aim(inp);
   // 2. the wrist panel
-  if (pmesh.visible) { const h = rc.intersectObject(pmesh)[0]; if (h) return pressPanel(panelIdx(h.uv.x)); }
+  if (pmesh.visible) { const h = ry.intersectObject(pmesh)[0]; if (h) return pressPanel(panelIdx(h.uv.x)); }
   // 3. pointing at the car: tap it
-  if (rc.intersectObjects(car.pickable, false)[0]) return bounce(1);
+  if (ry.intersectObjects(car.pickable, false)[0]) return bounce(1);
   // 4. pointing at a real surface (or the virtual floor): put the car there
   let pt = inp.hit ? new THREE.Vector3().setFromMatrixPosition(inp.hit) : null;
   if (!pt && (st.xr === 'vr' || !inp.hts)) {
-    const pl = rc.intersectObject(plinth)[0];
-    pt = pl ? pl.point : rc.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3());
+    const pl = ry.intersectObject(plinth)[0];
+    pt = pl ? pl.point : ry.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3());
   }
   if (!pt) return;
   if (st.mode === 'life') pt.y = 0;
