@@ -49,3 +49,14 @@ process.stdout.write(JSON.stringify(o));''' % (spec['rimStyle'], spec['wheelRadi
     if handling: out['handling'] = handling
     json.dump(out, open('cars/%s.json' % cid, 'w'), separators=(',', ':'))
     print(cid, spec, os.path.getsize('cars/%s.json' % cid))
+
+# v0.85 the garage's car picker: every drivable car (one with handling), by name
+import glob
+idx = []
+for f in sorted(glob.glob('cars/*.json')):
+    if os.path.basename(f) == 'index.json': continue
+    d = json.load(open(f))
+    if d.get('handling'): idx.append({'id': d['id'], 'name': d['spec'].get('name', d['id'])})
+idx.sort(key=lambda c: (c['id'] != 'truena', c['name']))
+json.dump(idx, open('cars/index.json', 'w'), indent=1)
+print('cars/index.json', len(idx))

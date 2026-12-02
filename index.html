@@ -17,6 +17,7 @@
   #bar button[hidden] { display: none; }
   #bar a { font: 700 15px system-ui, sans-serif; padding: 12px 16px; border-radius: 10px; background: #f3f1ea; color: #10131c; text-decoration: none; }
   #bar button.on { background: #2f7a3a; }
+  #bar select { font: 700 15px system-ui, sans-serif; padding: 12px 10px; border-radius: 10px; border: 0; background: #262b3a; color: #f3f1ea; max-width: 190px; }
   #pads { position: fixed; left: 0; right: 0; bottom: 86px; display: flex; justify-content: space-between; padding: 0 14px; pointer-events: none; }
   #pads[hidden] { display: none; }
   #pads div { display: flex; gap: 10px; pointer-events: auto; }
@@ -42,6 +43,9 @@
   <button id="bPaint">Paint</button>
   <button id="bBounce">Bounce</button>
   <button id="bDrive">RC Drive</button>
+  <select id="carSel" title="Car"></select>
+  <button id="bCones">Cones</button>
+  <button id="bClear" hidden>Clear cones</button>
   <a id="bReplay" href="replays.html">Replays</a>
 </div>
 <script type="module">
@@ -49,10 +53,10 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFactory.js';
 import { XRHandModelFactory } from 'three/addons/webxr/XRHandModelFactory.js';
-import { loadCar, buildCar } from './lib/car.js';
+import { loadCar, buildCar, toonMat } from './lib/car.js';
 import { makeSfx, gearTops, BANG_B64 } from './lib/sfx.js';
 
-const VERSION = 'v0.8';
+const VERSION = 'v0.85';
 const TOY = 1 / 18;                       // classic diecast scale
 const PAINTS = [0xf3f1ea, 0xc8102e, 0x1f4fa8, 0x111318, 0xf2c200, 0x2e7d4f, 0xe86a1c, 0x8a8f98];
 const $ = (id) => document.getElementById(id);
@@ -86,10 +90,29 @@ const plinth = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.25, 0.9, 40), n
 plinth.position.set(0, 0.45, -0.6); plinth.visible = false; scene.add(plinth);
 
 /* ---------- the car, built from Slideways' own model data ---------- */
-const CAR = await loadCar('truena');
+// v0.85 the car picker: every drivable car (cars/index.json from sync_cars.py); the last one picked comes back
+const CAR_LIST = await (await fetch('cars/index.json')).json();
+let pick = 'truena'; try { const v = localStorage.getItem('pgCar'); if (CAR_LIST.some((c) => c.id === v)) pick = v; } catch (e) {}
+let CAR = await loadCar(pick);
 $('credit').textContent = 'Model: ' + CAR.credit;
-const car = buildCar(CAR);
+let car = buildCar(CAR);
 scene.add(car.root);
+for (const c of CAR_LIST) { const o = document.createElement('option'); o.value = c.id; o.textContent = c.name; $('carSel').append(o); }
+$('carSel').value = CAR.id;
+let swapping = false;
+async function swapCar(id) {
+  if (swapping || id === CAR.id) return; swapping = true;
+  try {
+    const D = await loadCar(id), old = car, nc = buildCar(D);
+    nc.root.position.copy(old.root.position); nc.root.quaternion.copy(old.root.quaternion); nc.root.scale.copy(old.root.scale);
+    scene.remove(old.root); old.root.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
+    CAR = D; car = nc; scene.add(car.root); st.paintIdx = -1;   // its own colour; Paint goes round the swatches from there
+    $('credit').textContent = 'Model: ' + CAR.credit; $('carSel').value = id;
+    setHandling(); if (rc.on) rcSound(true); bounce(0.6);
+    try { localStorage.setItem('pgCar', id); } catch (e) {}
+  } finally { swapping = false; drawPanel(); }
+}
+const nextCar = () => { const i = CAR_LIST.findIndex((c) => c.id === CAR.id); swapCar(CAR_LIST[(i + 1) % CAR_LIST.length].id); };
 
 /* ---------- state ---------- */
 const st = {
@@ -107,24 +130,30 @@ const upright = (q) => { const e = new THREE.Euler().setFromQuaternion(q, 'YXZ')
 const yawOf = (q) => new THREE.Euler().setFromQuaternion(q, 'YXZ').y;
 
 /* ---------- wrist panel (XR) ---------- */
-const PW = 636, panelIdx = (u) => Math.max(0, Math.min(4, Math.floor((u * PW - 8) / 124)));
-const panel = { hint: '', hover: -1, labels: () => [st.mode === 'toy' ? 'LIFE SIZE' : 'TOY 1:18', st.lights ? 'LIGHTS OFF' : 'LIGHTS ON', 'PAINT', rc.on ? 'STOP DRIVE' : 'RC DRIVE', 'EXIT'] };
-const pc = document.createElement('canvas'); pc.width = PW; pc.height = 258;
+// v0.85 two rows: size, lights, paint, drive, exit; then next car (with its name), cones on/off, clear cones
+const PW = 636, PH = 372;
+const PB = [0, 1, 2, 3, 4].map((i) => ({ i, x: 12 + i * 124, y: 56, w: 116 })).concat([{ i: 5, x: 12, y: 164, w: 240 }, { i: 6, x: 260, y: 164, w: 116 }, { i: 7, x: 384, y: 164, w: 116 }]);
+const panelIdx = (uv) => { const x = uv.x * PW, y = (1 - uv.y) * PH, b = PB.find((b) => x >= b.x - 4 && x <= b.x + b.w + 4 && y >= b.y - 4 && y <= b.y + 100); return b ? b.i : -1; };
+const panel = { hint: '', hover: -1, labels: () => [st.mode === 'toy' ? ['LIFE', 'SIZE'] : ['TOY', '1:18'], ['LIGHTS', st.lights ? 'OFF' : 'ON'], ['PAINT'], rc.on ? ['STOP', 'DRIVE'] : ['RC', 'DRIVE'], ['EXIT'],
+  ['NEXT CAR ▶', CAR.spec.name], ['CONES', cones.on ? 'ON' : 'OFF'], ['CLEAR', 'CONES']] };
+const pc = document.createElement('canvas'); pc.width = PW; pc.height = PH;
 const ptex = new THREE.CanvasTexture(pc);
-const pmesh = new THREE.Mesh(new THREE.PlaneGeometry(0.25, 0.25 * 258 / PW), new THREE.MeshBasicMaterial({ map: ptex, transparent: true, depthTest: false }));
+const pmesh = new THREE.Mesh(new THREE.PlaneGeometry(0.25, 0.25 * PH / PW), new THREE.MeshBasicMaterial({ map: ptex, transparent: true, depthTest: false }));
 pmesh.renderOrder = 50; pmesh.visible = false; scene.add(pmesh);
 function drawPanel() {
-  const g = pc.getContext('2d'); g.clearRect(0, 0, PW, 258);
-  g.fillStyle = 'rgba(16,19,28,.88)'; g.beginPath(); g.roundRect(0, 0, PW, 258, 22); g.fill();
+  const g = pc.getContext('2d'); g.clearRect(0, 0, PW, PH);
+  g.fillStyle = 'rgba(16,19,28,.88)'; g.beginPath(); g.roundRect(0, 0, PW, PH, 22); g.fill();
   g.fillStyle = '#e8402f'; g.font = 'italic 900 26px system-ui'; g.fillText('POCKET GARAGE', 18, 36);
   g.fillStyle = '#f3f1ea'; g.globalAlpha = .7; g.font = '600 20px system-ui'; const words = panel.hint.split(' '), lines = ['']; for (const w of words) { const t = (lines[lines.length - 1] + ' ' + w).trim(); if (g.measureText(t).width > PW - 36 && lines.length < 3) lines.push(w); else lines[lines.length - 1] = t; }
-  lines.forEach((l, k) => g.fillText(l, 18, 184 + k * 26)); g.globalAlpha = 1;
-  panel.labels().forEach((t, i) => {
-    const x = 12 + i * 124; g.fillStyle = panel.hover === i ? '#e8402f' : i === 4 ? '#4a2228' : i === 3 && rc.on ? '#2f7a3a' : '#2b3142';
-    g.beginPath(); g.roundRect(x, 56, 116, 96, 14); g.fill();
-    g.fillStyle = '#f3f1ea'; g.font = '800 20px system-ui'; g.textAlign = 'center';
-    const [a, b] = t.split(' '); if (b) { g.fillText(a, x + 58, 98); g.fillText(b, x + 58, 124); } else g.fillText(a, x + 58, 112); g.textAlign = 'left';
-  });
+  lines.forEach((l, k) => g.fillText(l, 18, 294 + k * 26)); g.globalAlpha = 1;
+  const L = panel.labels();
+  for (const { i, x, y, w } of PB) {
+    g.fillStyle = panel.hover === i ? '#e8402f' : i === 4 ? '#4a2228' : (i === 3 && rc.on) || (i === 6 && cones.on) ? '#2f7a3a' : '#2b3142';
+    g.beginPath(); g.roundRect(x, y, w, 96, 14); g.fill();
+    g.fillStyle = '#f3f1ea'; g.font = '800 20px system-ui'; g.textAlign = 'center'; const cx = x + w / 2, [a, b] = L[i];
+    if (b) { g.fillText(a, cx, y + 42); let t = b; if (i === 5) { g.font = '700 19px system-ui'; while (g.measureText(t).width > w - 16 && t.length > 4) t = t.slice(0, -2) + '…'; } g.fillText(t, cx, y + 68); } else g.fillText(a, cx, y + 56);
+    g.textAlign = 'left';
+  }
   ptex.needsUpdate = true;
 }
 function pressPanel(i) {
@@ -132,7 +161,10 @@ function pressPanel(i) {
   else if (i === 1) setLights(!st.lights);
   else if (i === 2) nextPaint();
   else if (i === 3) rc.on ? rcStop() : rcStart();
-  else { const s = renderer.xr.getSession(); if (s) s.end(); }
+  else if (i === 5) nextCar();
+  else if (i === 6) setCones(!cones.on);
+  else if (i === 7) clearCones();
+  else if (i === 4) { const s = renderer.xr.getSession(); if (s) s.end(); }
   drawPanel();
 }
 
@@ -206,7 +238,7 @@ function aim(inp) { inp.ray.updateMatrixWorld(); tmpQ.setFromRotationMatrix(inp.
 
 function onPress(inp, squeeze) {
   audioInit();
-  if (rc.on) { if (!squeeze && pmesh.visible) { const h = aim(inp).intersectObject(pmesh)[0]; if (h) pressPanel(panelIdx(h.uv.x)); } return; }   // v0.8 driving: triggers and grips are the pedals
+  if (rc.on) { if (!squeeze && pmesh.visible) { const h = aim(inp).intersectObject(pmesh)[0]; if (h) pressPanel(panelIdx(h.uv)); } return; }   // v0.8 driving: triggers and grips are the pedals
   const m = grabMatrix(inp, new THREE.Matrix4());
   // 1. near the car: grab it
   if (m) {
@@ -216,9 +248,9 @@ function onPress(inp, squeeze) {
   if (squeeze) return;
   const ry = aim(inp);
   // 2. the wrist panel
-  if (pmesh.visible) { const h = ry.intersectObject(pmesh)[0]; if (h) return pressPanel(panelIdx(h.uv.x)); }
+  if (pmesh.visible) { const h = ry.intersectObject(pmesh)[0]; if (h) return pressPanel(panelIdx(h.uv)); }
   // 3. pointing at the car: tap it
-  if (ry.intersectObjects(car.pickable, false)[0]) return bounce(1);
+  if (!cones.on && ry.intersectObjects(car.pickable, false)[0]) return bounce(1);
   // 4. pointing at a real surface (or the virtual floor): put the car there
   let pt = inp.hit ? new THREE.Vector3().setFromMatrixPosition(inp.hit) : null;
   if (!pt && (st.xr === 'vr' || !inp.hts)) {
@@ -226,6 +258,7 @@ function onPress(inp, squeeze) {
     pt = pl ? pl.point : ry.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3());
   }
   if (!pt) return;
+  if (cones.on) return addCone(pt);   // v0.85 cones mode: a cone where you point (car taps still bounce it)
   if (st.mode === 'life') pt.y = 0;
   place(pt);
 }
@@ -290,14 +323,15 @@ function firstXRFrame() {
    the car is drawn at its size from where the drive started (rc.o). In MR the room's walls and furniture from the Quest's space setup
    become wall segments the car crashes into, like the game's walls; in VR the floor goes on for ever ---------- */
 const Phys = window.Phys; Phys.TRACK.W = 1e7; Phys.TRACK.LIM = 1e7;   // no track: nothing is grass, no corridor walls
-Phys.setCarSize(CAR.spec.length, CAR.spec.width);
-const HP = Object.assign({}, Phys.DEFAULTS, CAR.handling || {});
+const HP = {};
+function setHandling() { for (const k in HP) delete HP[k]; Object.assign(HP, Phys.DEFAULTS, CAR.handling || {}); Phys.setCarSize(CAR.spec.length, CAR.spec.width); }
+setHandling();
 const STEP = 1 / 120;
 const rc = { on: false, c: null, inp: { steer: 0, throttle: 0, brake: 0, handbrake: false, reverse: false, rookie: false }, o: new THREE.Vector3(), S: 1, acc: 0, revT: 0,
   wallsAt: 0, nWalls: 0, keys: {}, touch: {}, au: null };
 const wallLines = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xe8402f, transparent: true, opacity: 0.45 }));
 wallLines.frustumCulled = false; wallLines.visible = false; scene.add(wallLines);
-const DRIVE_HELP = 'Left stick steers, up gas, down brake (hold to reverse) · right trigger gas · grip or A handbrake · B brings it back · Y stops';
+const DRIVE_HELP = 'Left stick steers (up gas, down brake) · right trigger gas · right grip brake, hold to reverse · left trigger or A handbrake · B brings it back · Y stops';
 function rcPlace(again) {   // on the floor in front of you, pointing away; on a phone or PC where it stands
   const S = rc.S, c = rc.c;
   if (st.xr) { const { p, d } = headPose(); rc.o.set(p.x + d.x * (S < 1 ? 0.9 : 5), 0, p.z + d.z * (S < 1 ? 0.9 : 5)); c.th = Math.atan2(d.z, d.x); }
@@ -321,7 +355,7 @@ function rcStop() {
   if (!rc.on) return;
   rc.on = false; st.phase = 'rest'; st.wheelW = 0; car.body.rotation.x = 0; car.fronts.forEach((w) => w.rotation.y = 0);
   const R = car.root; R.position.y = 0; st.surfaceY = 0; st.surfacePt.copy(R.position); if (st.mode === 'toy') { st.toyPos = R.position.clone(); st.toyYaw = yawOf(R.quaternion); }
-  scene.fog = null; grid.position.set(0, 0, 0); plinth.visible = st.xr === 'vr'; wallLines.visible = false; Phys.setWalls([]); rcSound(false);
+  scene.fog = null; grid.position.set(0, 0, 0); plinth.visible = st.xr === 'vr'; wallLines.visible = false; Phys.setWalls([]); rc.ww = []; rcSound(false);
   $('bDrive').textContent = 'RC Drive'; $('bDrive').classList.remove('on'); $('pads').hidden = true;
   setMsg(st.xr ? (st.mode === 'toy' ? 'Pinch or grip the car to pick it up.' : 'Grab the car to turn it.') : 'Drag to spin round the car.');
 }
@@ -342,11 +376,11 @@ function rcInput(dt) {
     if (inp.src.handedness === 'left') {
       if (Math.abs(ax) > 0.1) tgt = (Math.abs(ax) - 0.1) / 0.9 * Math.sign(ax);
       if (ay < -0.15) thr = Math.max(thr, (-ay - 0.15) / 0.85); if (ay > 0.15) brk = Math.max(brk, (ay - 0.15) / 0.85);
-      brk = Math.max(brk, bv(0)); if (bv(1) > 0.5) hb = true;   // left trigger brakes, left grip handbrake
+      if (bv(0) > 0.4) hb = true; brk = Math.max(brk, bv(1));   // v0.85 left trigger: handbrake; left grip brakes
     } else {
       if (!inp.onPanel) thr = Math.max(thr, bv(0) > 0.05 ? bv(0) : 0);   // right trigger: gas (unless pointing at the wrist panel)
       if (ay < -0.15) thr = Math.max(thr, (-ay - 0.15) / 0.85); if (ay > 0.15) brk = Math.max(brk, (ay - 0.15) / 0.85);   // right stick up / down too
-      if (bv(1) > 0.5 || (gp.buttons[4] && gp.buttons[4].pressed)) hb = true;   // right grip or A: handbrake
+      brk = Math.max(brk, bv(1)); if (gp.buttons[4] && gp.buttons[4].pressed) hb = true;   // v0.85 right grip: brake (hold once stopped to reverse); A: handbrake
     }
   }
   const K = rc.keys, T = rc.touch;
@@ -370,7 +404,7 @@ function setWorldWalls(W) {   // world metres -> game metres from the drive's st
   const S = rc.S, o = rc.o; Phys.setWalls(W.map((w) => [(w[0] - o.x) / S, (w[1] - o.z) / S, (w[2] - o.x) / S, (w[3] - o.z) / S]));
   const pos = []; for (const w of W) pos.push(w[0], 0.01, w[1], w[2], 0.01, w[3]);
   wallLines.geometry.dispose(); wallLines.geometry = new THREE.BufferGeometry(); wallLines.geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  wallLines.visible = st.xr === 'mr' && W.length > 0; rc.nWalls = W.length;
+  wallLines.visible = st.xr === 'mr' && W.length > 0; rc.nWalls = W.length; rc.ww = W;
 }
 // MR: the room from the Quest's space setup. Walls and doors (planes reaching the floor) are lines along the floor; low furniture
 // (couch, bed: horizontal planes under 65 cm) and furniture volumes (meshes) are their outline on the floor. Windows, the floor, the
@@ -429,6 +463,7 @@ function rcFrame(dt, frame) {
   if (!st.xr || st.xr === 'vr') grid.position.set(Math.round(R.position.x / 0.5) * 0.5, 0, Math.round(R.position.z / 0.5) * 0.5);   // the floor follows the car: it never ends
   rcSoundTick();
 }
+
 // phone / PC: the camera keeps its place relative to the car
 const _rcLast = new THREE.Vector3();
 function rcCam() { const p = car.root.position; if (!rc.camOn) { rc.camOn = true; _rcLast.copy(p); } camera.position.add(p.clone().sub(_rcLast)); orbit.target.add(p.clone().sub(_rcLast)); _rcLast.copy(p); }
@@ -472,6 +507,82 @@ $('pads').querySelectorAll('button').forEach((b) => { const k = b.dataset.k, set
   b.addEventListener('pointerdown', set(true)); ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => b.addEventListener(ev, set(false))); });
 document.addEventListener('visibilitychange', () => { if (AU.ctx) document.hidden ? AU.ctx.suspend() : AU.ctx.resume(); });
 
+/* ---------- v0.85 cones: Cones on, then each press (or click on a phone / PC) puts a traffic cone where you point, at the car's size,
+   until Cones is switched off. The car knocks them about while you drive: light, they fly off at the car's speed at the contact, spin, and
+   a hard hit (over 5 m/s at the car's scale) tips them over; they slide to a stop, bump into each other and off the walls ---------- */
+const cones = { on: false, list: [] };
+const CONE_M = { o: toonMat(0xf26a1b), w: toonMat(0xf3f1ea), b: toonMat(0x3a2a22) };
+const CONE_G = { base: new THREE.BoxGeometry(0.38, 0.03, 0.38), cone: new THREE.ConeGeometry(0.15, 0.62, 16), band: new THREE.CylinderGeometry(0.081, 0.094, 0.08, 16) };
+function setCones(on) {
+  cones.on = on; $('bCones').classList.toggle('on', on); $('bCones').textContent = on ? 'Cones: on' : 'Cones';
+  if (on) setMsg(st.xr ? 'Point and press to put a cone down. Switch Cones off when you are done.' : 'Click the floor to put a cone down. Switch Cones off when you are done.');
+  drawPanel();
+}
+function addCone(pt) {
+  const s = st.scaleTo, g = new THREE.Group(), tip = new THREE.Group(), body = new THREE.Group(); g.add(tip); tip.add(body);
+  const base = new THREE.Mesh(CONE_G.base, CONE_M.b); base.position.y = 0.015;
+  const cone = new THREE.Mesh(CONE_G.cone, CONE_M.o); cone.position.y = 0.03 + 0.31;
+  const band = new THREE.Mesh(CONE_G.band, CONE_M.w); band.position.y = 0.03 + 0.31;
+  body.add(base, cone, band); g.scale.setScalar(s); scene.add(g);
+  const c = { g, tip, x: pt.x, y: pt.y, z: pt.z, vx: 0, vz: 0, s, r: 0.2 * s, yaw: Math.random() * Math.PI, w: 0, down: false, ax: new THREE.Vector3(1, 0, 0), k: 0, cool: 0 };
+  cones.list.push(c); $('bClear').hidden = false; placeCone(c); return c;
+}
+function clearCones() { for (const c of cones.list) scene.remove(c.g); cones.list.length = 0; $('bClear').hidden = true; drawPanel(); }
+function placeCone(c) {
+  const ang = c.k * 1.35;   // tipping over about the base edge, onto its side
+  c.g.position.set(c.x, c.y + Math.sin(ang) * 0.19 * c.s, c.z); c.tip.quaternion.setFromAxisAngle(c.ax, ang); c.tip.children[0].rotation.y = c.yaw;
+}
+function coneHit(c, N, vn) {   // the car hit the cone c along N at vn (world m/s)
+  const vg = vn / c.s;   // at the car's scale
+  if (vg > 5 && !c.down) { c.down = true; c.ax.set(N.z, 0, -N.x).normalize(); c.r = 0.32 * c.s; }
+  c.w += (Math.random() - 0.5) * Math.min(25, vg * 1.5);
+  if (c.cool <= 0 && vg > 1) {
+    c.cool = 0.2; coneClack(Math.min(1, vg / 20));
+    for (const inp of inputs) { const h = inp.src && inp.src.gamepad && inp.src.gamepad.hapticActuators && inp.src.gamepad.hapticActuators[0]; if (h && h.pulse) try { h.pulse(Math.min(0.6, 0.15 + vg / 40), 40); } catch (e) {} }
+  }
+}
+const _N = new THREE.Vector3();
+function carCones() {   // the car as a box (its length and width at its size) pushing the cones on the floor
+  const k = rc.c, S = rc.S, P = car.root.position, f = [Math.cos(k.th), Math.sin(k.th)], n = [-f[1], f[0]], hl = CAR.spec.length / 2 * S, hw = CAR.spec.width / 2 * S;
+  for (const c of cones.list) {
+    if (Math.abs(c.y - P.y) > 0.15 * Math.max(S, 0.3)) continue;   // on a table, or the plinth: out of reach
+    const rx = c.x - P.x, rz = c.z - P.z, lx = rx * f[0] + rz * f[1], lz = rx * n[0] + rz * n[1], ex = hl + c.r - Math.abs(lx), ez = hw + c.r - Math.abs(lz);
+    if (ex <= 0 || ez <= 0) continue;
+    let pen; if (ex < ez) { _N.set(f[0] * Math.sign(lx), 0, f[1] * Math.sign(lx)); pen = ex; } else { _N.set(n[0] * Math.sign(lz), 0, n[1] * Math.sign(lz)); pen = ez; }
+    c.x += _N.x * pen; c.z += _N.z * pen;
+    const vx = k.vx * S - k.om * rz, vz = k.vz * S + k.om * rx, vn = (vx - c.vx) * _N.x + (vz - c.vz) * _N.z;   // the car's speed at the contact, with its yaw
+    if (vn > 0) { c.vx += _N.x * vn * 1.6 + (vx - c.vx) * 0.25; c.vz += _N.z * vn * 1.6 + (vz - c.vz) * 0.25; coneHit(c, _N, vn); k.vx *= 0.985; k.vz *= 0.985; }
+  }
+}
+function coneTick(dt) {
+  const L = cones.list; if (!L.length) return;
+  const n = Math.max(1, Math.min(6, Math.ceil(dt / 0.008))), h = dt / n, W = rc.on ? rc.ww || [] : [];
+  for (let it = 0; it < n; it++) {
+    if (rc.on && st.phase === 'drive') carCones();
+    for (const c of L) {
+      const sp = Math.hypot(c.vx, c.vz); if (sp > 0) { const k = Math.max(0, sp - (c.down ? 7 : 5) * c.s * h) / sp; c.vx *= k; c.vz *= k; c.x += c.vx * h; c.z += c.vz * h; }
+      c.yaw += c.w * h; c.w *= Math.exp(-h * (c.down ? 2.5 : 4)); c.cool -= h; if (c.down) c.k = Math.min(1, c.k + h * 5);
+      for (const w of W) {   // off the walls
+        const ex = w[2] - w[0], ez = w[3] - w[1], l2 = ex * ex + ez * ez || 1, t = Math.max(0, Math.min(1, ((c.x - w[0]) * ex + (c.z - w[1]) * ez) / l2));
+        const qx = c.x - (w[0] + ex * t), qz = c.z - (w[1] + ez * t), d = Math.hypot(qx, qz);
+        if (d < c.r && d > 1e-6) { const nx = qx / d, nz = qz / d, vn = c.vx * nx + c.vz * nz; c.x += nx * (c.r - d); c.z += nz * (c.r - d); if (vn < 0) { c.vx -= 1.4 * vn * nx; c.vz -= 1.4 * vn * nz; } }
+      }
+    }
+    for (let i = 0; i < L.length; i++) for (let j = i + 1; j < L.length; j++) {   // into each other: equal masses, a soft bounce
+      const a = L[i], b = L[j]; if (Math.abs(a.y - b.y) > 0.1) continue;
+      const dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz), m = a.r + b.r; if (d >= m || d < 1e-6) continue;
+      const nx = dx / d, nz = dz / d, p = (m - d) / 2; a.x -= nx * p; a.z -= nz * p; b.x += nx * p; b.z += nz * p;
+      const vn = (b.vx - a.vx) * nx + (b.vz - a.vz) * nz; if (vn < 0) { const J = -0.75 * vn; a.vx -= nx * J; a.vz -= nz * J; b.vx += nx * J; b.vz += nz * J; if (-vn / a.s > 5 && !b.down) coneHit(b, _N.set(nx, 0, nz), -vn); }
+    }
+  }
+  for (const c of L) placeCone(c);
+}
+function coneClack(k) {   // a hollow plastic knock
+  const c = AU.ctx; if (!c || !rc.au) return;
+  try { const n = Math.round(c.sampleRate * 0.09), b = c.createBuffer(1, n, c.sampleRate), d = b.getChannelData(0); for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 4);
+    const s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(); s.buffer = b; f.type = 'bandpass'; f.frequency.value = 1300; f.Q.value = 2.5; g.gain.value = 2.2 * k; s.connect(f); f.connect(g); g.connect(rc.au.pan); s.start(); } catch (e) {}
+}
+
 /* ---------- per frame ---------- */
 const clock = new THREE.Clock(), m4 = new THREE.Matrix4();
 let hoverPanel = -1;
@@ -502,7 +613,7 @@ renderer.setAnimationLoop((t, frame) => {
     }
     // hover highlight on the panel from the other hand
     let hv = -1;
-    for (const inp of inputs) { inp.onPanel = false; if (!inp.src || inp === L) continue; const h = aim(inp).intersectObject(pmesh)[0]; if (h) { hv = panelIdx(h.uv.x); inp.onPanel = true; } }
+    for (const inp of inputs) { inp.onPanel = false; if (!inp.src || inp === L) continue; const h = aim(inp).intersectObject(pmesh)[0]; if (h) { hv = panelIdx(h.uv); inp.onPanel = true; } }
     if (hv !== hoverPanel) { hoverPanel = panel.hover = hv; drawPanel(); }
   }
   // scale changes animate
@@ -528,6 +639,7 @@ renderer.setAnimationLoop((t, frame) => {
   } else if (st.phase === 'hover') {
     R.position.y = st.surfaceY + Math.sin(t / 600) * 0.01; R.rotateY(dt * 0.5);
   }
+  coneTick(dt);
   R.scale.setScalar(st.scale);
   car.shadow.visible = st.phase === 'rest' || st.phase === 'drive';
   // suspension bounce and wheel spin
@@ -556,6 +668,17 @@ $('bLights').onclick = () => setLights(!st.lights);
 $('bPaint').onclick = nextPaint;
 $('bBounce').onclick = () => bounce(1);
 $('bDrive').onclick = () => { audioInit(); rc.on ? rcStop() : rcStart(); };
+$('carSel').onchange = (e) => { swapCar(e.target.value); e.target.blur(); };
+$('bCones').onclick = () => setCones(!cones.on);
+$('bClear').onclick = clearCones;
+// preview: a click (not a drag) on the floor puts a cone there in cones mode
+{ let d0 = null; const el = renderer.domElement;
+  el.addEventListener('pointerdown', (e) => { d0 = [e.clientX, e.clientY]; });
+  el.addEventListener('pointerup', (e) => {
+    if (!d0 || !cones.on || renderer.xr.isPresenting || Math.hypot(e.clientX - d0[0], e.clientY - d0[1]) > 6) return;
+    raycaster.setFromCamera(new THREE.Vector2(e.clientX / innerWidth * 2 - 1, -e.clientY / innerHeight * 2 + 1), camera);
+    const pt = raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3()); if (pt) addCone(pt);
+  }); }
 $('bSize').onclick = () => {   // preview: toy just shrinks the car on the turntable
   if (rc.on) rcStop();
   const toy = st.scaleTo === 1; st.scaleTo = toy ? TOY : 1; st.mode = toy ? 'toy' : 'life';
@@ -572,7 +695,7 @@ if (navigator.xr) {
 addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
 drawPanel();
 setMsg(navigator.xr ? 'Drag to spin round the car. On the Quest, press Enter MR.' : 'Drag to spin round the car. Open this link in the Quest browser for MR.');
-window.PG = { st, car, inputs, rc, rcStart, rcStop, sceneWalls, Phys: window.Phys, HP };   // test hook
+window.PG = { st, get car() { return car; }, get CAR() { return CAR; }, inputs, rc, rcStart, rcStop, sceneWalls, Phys: window.Phys, HP, swapCar, cones, addCone, setCones, clearCones, onPress, pc, drawPanel, panelIdx };   // test hook
 console.log('Pocket Garage ' + VERSION);
 </script>
 </body>
