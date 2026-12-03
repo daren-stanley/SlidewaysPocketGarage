@@ -76,7 +76,7 @@ import { makeSfx, gearTops, BANG_B64 } from './lib/sfx.js';
 import { signedIn, signIn, signOut, readCall, restGet } from './lib/online.js';
 import { DEFAULT_WHEEL } from './lib/wheels.js';
 
-const VERSION = 'v0.95';
+const VERSION = 'v0.96';
 const TOY = 1 / 18;                       // classic diecast scale
 const MINI = 1 / 64;                      // v0.9 MR desk play: the small diecast scale
 const PAINTS = [0xf3f1ea, 0xc8102e, 0x1f4fa8, 0x111318, 0xf2c200, 0x2e7d4f, 0xe86a1c, 0x8a8f98];
@@ -140,7 +140,8 @@ function lookOf(D) {   // { paint, look } for buildCar: your set-up for this car
   const wheel = w ? { style: w.style, inches: w.size, col: w.col, item: true } : { style: S.rimStyle || DEFAULT_WHEEL, inches: clampI(handlingOf(D).wheelSize || S.wheelSize, 13, 20, 17), col: rim };
   const pr = (m, lo, hi) => m && Array.isArray(m[id]) ? [clampI(m[id][0], lo, hi, 0), clampI(m[id][1], lo, hi, 0)] : [0, 0];
   return { paint: g.paints && Number.isInteger(g.paints[id]) ? g.paints[id] : null,
-    look: { wheel, kit: !!(D.kit && own(D.kit.part) && g.body && g.body[id] === 'kit'), spc: own('spacers') ? pr(g.spc, 0, 100) : [0, 0], cmb: own('camber') ? pr(g.cmb, -8, 4) : [0, 0] } };
+    look: { wheel, kit: !!(D.kit && own(D.kit.part) && g.body && g.body[id] === 'kit'), spc: own('spacers') ? pr(g.spc, 0, 100) : [0, 0], cmb: own('camber') ? pr(g.cmb, -8, 4) : [0, 0],
+      coil: own('coilovers') && g.coil && Array.isArray(g.coil[id]) ? [clampI(g.coil[id][0], -60, 30, 0), clampI(g.coil[id][1], -60, 30, 0), clampI(g.coil[id][2], 0, 10, 0)] : [0, 0, 0] } };   // game v9.2 coilovers
 }
 const WNAME = { drift6: 'Drift 6', sportex5: 'Sport Ex 5', sportex6: 'Sport Ex 6', sportex7: 'Sport Ex 7', hunter: 'Hunter', hunter10: 'Hunter 10', hunter12: 'Hunter 12' };
 function lookLine(D) {   // a short description of your set-up, for the car list
@@ -148,7 +149,7 @@ function lookLine(D) {   // a short description of your set-up, for the car list
   const w = look.wheel, out = [];
   if (look.kit) out.push(D.kit.name + ' kit');
   out.push(w.inches + '" ' + (WNAME[w.style] || w.style));
-  if (look.spc[0] || look.spc[1]) out.push('spacers'); if (look.cmb[0] || look.cmb[1]) out.push('camber');
+  if (look.spc[0] || look.spc[1]) out.push('spacers'); if (look.cmb[0] || look.cmb[1]) out.push('camber'); if (look.coil[0] || look.coil[1] || look.coil[2]) out.push('coilovers');
   return out.join(' · ');
 }
 const make = (D) => { const L = lookOf(D); return buildCar(D, L.paint, L.look); };
@@ -568,7 +569,7 @@ function rcFrame(dt, frame) {
   while (rc.acc >= STEP) { rc.acc -= STEP; Phys.stepCar(c, rc.inp, HP, STEP); hit = Math.max(hit, c.hit); }
   R.position.set(rc.o.x + c.x * S, rc.o.y, rc.o.z + c.z * S); R.rotation.set(0, -c.th, 0);
   // looks: body roll from the cornering load, front wheels with the steering (or into the slide), wheels turning with the speed
-  const roll = Math.max(-0.22, Math.min(0.22, -0.0045 * c.speed * c.om)); car.body.rotation.x += (roll - car.body.rotation.x) * Math.min(1, dt * 10);
+  const sf = car.soft == null ? 1 : car.soft, roll = Math.max(-0.22 * sf, Math.min(0.22 * sf, -0.0045 * sf * c.speed * c.om));   // v9.2: body stiffness as the game car.body.rotation.x += (roll - car.body.rotation.x) * Math.min(1, dt * 10);
   const st0 = rc.inp.steer, wIn = Math.min(1, Math.abs(st0) * 4), aimS = Math.max(-0.6, Math.min(0.6, c.slipSigned || 0)), sv = wIn * st0 * 0.5 + (1 - wIn) * aimS;
   car.fronts.forEach((w) => w.rotation.y = -sv);
   st.wheelW = c.vf / (CAR.spec.wheelRadius || 0.3);

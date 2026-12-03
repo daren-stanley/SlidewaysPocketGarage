@@ -496,7 +496,7 @@ function makeSiren(c, dest) {
   return { set(on, t) { g.gain.setTargetAtTime(on ? 0.09 : 0, t, on ? 0.1 : 0.05); }, stop() { try { o.stop(); l.stop(); g.disconnect(); } catch (e) {} } };
 }
 const racers = R.runs.map((r, i) => {
-  const pol = PU && r.role === 'police', car = buildCar(CARS[modelOf(r)], pol ? undefined : r.paint); world.add(car.root);
+  const pol = PU && r.role === 'police', car = buildCar(CARS[modelOf(r)], pol ? undefined : r.paint, pol || !Array.isArray(r.coil) ? {} : { coil: r.coil });   // game v9.2: the driver's coilovers world.add(car.root);
   if (pol) car.root.scale.setScalar(CARS[r.car].spec.length / CARS.police.spec.length);   // the game draws it at the target car's length
   car.shadow.scale.set(0.9, 0.9, 1);
   const tc = document.createElement('canvas'); tc.width = TAG_W; tc.height = TAG_H;
@@ -642,7 +642,7 @@ function poseCars(dt) {
     C.root.rotation.set(0, -th, Math.atan2((r.y[b] - r.y[a]) * back, ds));
     // body roll from the lateral load (speed x yaw rate), front wheels like the game's own rig
     let yr = r.th[j] - r.th[i]; if (yr > Math.PI) yr -= 2 * Math.PI; if (yr < -Math.PI) yr += 2 * Math.PI;
-    const aLat = v * yr * HZ, rt = Math.max(-0.22, Math.min(0.22, -0.0045 * aLat));
+    const aLat = v * yr * HZ, sf = C.soft == null ? 1 : C.soft, rt = Math.max(-0.22 * sf, Math.min(0.22 * sf, -0.0045 * sf * aLat));
     P.roll += (rt - P.roll) * Math.min(1, Math.abs(dt) * 10); C.body.rotation.x = P.roll;
     const aim = Math.max(-0.6, Math.min(0.6, sl)), wIn = Math.min(1, Math.abs(st) * 4), sv = wIn * st * 0.5 + (1 - wIn) * aim;
     C.fronts.forEach((w) => w.rotation.y = -sv);
