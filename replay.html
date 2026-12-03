@@ -496,7 +496,8 @@ function makeSiren(c, dest) {
   return { set(on, t) { g.gain.setTargetAtTime(on ? 0.09 : 0, t, on ? 0.1 : 0.05); }, stop() { try { o.stop(); l.stop(); g.disconnect(); } catch (e) {} } };
 }
 const racers = R.runs.map((r, i) => {
-  const pol = PU && r.role === 'police', car = buildCar(CARS[modelOf(r)], pol ? undefined : r.paint, pol || !Array.isArray(r.coil) ? {} : { coil: r.coil });   // game v9.2: the driver's coilovers world.add(car.root);
+  const pol = PU && r.role === 'police', car = buildCar(CARS[modelOf(r)], pol ? undefined : r.paint, pol || !Array.isArray(r.coil) ? {} : { coil: r.coil });   // game v9.2: the driver's coilovers
+  world.add(car.root);
   if (pol) car.root.scale.setScalar(CARS[r.car].spec.length / CARS.police.spec.length);   // the game draws it at the target car's length
   car.shadow.scale.set(0.9, 0.9, 1);
   const tc = document.createElement('canvas'); tc.width = TAG_W; tc.height = TAG_H;
