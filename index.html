@@ -56,8 +56,9 @@ import { XRHandModelFactory } from 'three/addons/webxr/XRHandModelFactory.js';
 import { loadCar, buildCar, toonMat } from './lib/car.js';
 import { makeSfx, gearTops, BANG_B64 } from './lib/sfx.js';
 
-const VERSION = 'v0.85';
+const VERSION = 'v0.9';
 const TOY = 1 / 18;                       // classic diecast scale
+const MINI = 1 / 64;                      // v0.9 MR desk play: the small diecast scale
 const PAINTS = [0xf3f1ea, 0xc8102e, 0x1f4fa8, 0x111318, 0xf2c200, 0x2e7d4f, 0xe86a1c, 0x8a8f98];
 const $ = (id) => document.getElementById(id);
 
@@ -134,7 +135,7 @@ const yawOf = (q) => new THREE.Euler().setFromQuaternion(q, 'YXZ').y;
 const PW = 636, PH = 372;
 const PB = [0, 1, 2, 3, 4].map((i) => ({ i, x: 12 + i * 124, y: 56, w: 116 })).concat([{ i: 5, x: 12, y: 164, w: 240 }, { i: 6, x: 260, y: 164, w: 116 }, { i: 7, x: 384, y: 164, w: 116 }]);
 const panelIdx = (uv) => { const x = uv.x * PW, y = (1 - uv.y) * PH, b = PB.find((b) => x >= b.x - 4 && x <= b.x + b.w + 4 && y >= b.y - 4 && y <= b.y + 100); return b ? b.i : -1; };
-const panel = { hint: '', hover: -1, labels: () => [st.mode === 'toy' ? ['LIFE', 'SIZE'] : ['TOY', '1:18'], ['LIGHTS', st.lights ? 'OFF' : 'ON'], ['PAINT'], rc.on ? ['STOP', 'DRIVE'] : ['RC', 'DRIVE'], ['EXIT'],
+const panel = { hint: '', hover: -1, labels: () => [st.mode === 'mini' || st.mode === 'life' ? ['TOY', '1:18'] : st.xr === 'mr' ? ['TOY', '1:64'] : ['LIFE', 'SIZE'], ['LIGHTS', st.lights ? 'OFF' : 'ON'], ['PAINT'], rc.on ? ['STOP', 'DRIVE'] : ['RC', 'DRIVE'], ['EXIT'],
   ['NEXT CAR ▶', CAR.spec.name], ['CONES', cones.on ? 'ON' : 'OFF'], ['CLEAR', 'CONES']] };
 const pc = document.createElement('canvas'); pc.width = PW; pc.height = PH;
 const ptex = new THREE.CanvasTexture(pc);
@@ -157,7 +158,7 @@ function drawPanel() {
   ptex.needsUpdate = true;
 }
 function pressPanel(i) {
-  if (i === 0) setMode(st.mode === 'toy' ? 'life' : 'toy');
+  if (i === 0) setMode(st.mode !== 'toy' ? 'toy' : st.xr === 'mr' ? 'mini' : 'life');   // v0.9 VR: 1:18 / life size; MR: 1:18 / 1:64
   else if (i === 1) setLights(!st.lights);
   else if (i === 2) nextPaint();
   else if (i === 3) rc.on ? rcStop() : rcStart();
@@ -188,12 +189,12 @@ function setMode(m) {
     car.root.position.copy(at); st.surfaceY = 0; st.surfacePt.copy(at); st.phase = 'rest';
     car.root.quaternion.copy(upright(car.root.quaternion));
     st.scaleTo = 1;
-  } else {
-    if (st.toyPos) { car.root.position.copy(st.toyPos); car.root.quaternion.setFromEuler(new THREE.Euler(0, st.toyYaw, 0)); st.surfaceY = st.toyPos.y; st.surfacePt.copy(st.toyPos); }
-    st.scaleTo = TOY; st.phase = 'rest';
+  } else {   // a toy, 1:18 or 1:64: stays where it was (at the new size), or goes back to where the toy last stood
+    if (st.mode === 'life' && st.toyPos) { car.root.position.copy(st.toyPos); car.root.quaternion.setFromEuler(new THREE.Euler(0, st.toyYaw, 0)); st.surfaceY = st.toyPos.y; st.surfacePt.copy(st.toyPos); }
+    st.scaleTo = m === 'mini' ? MINI : TOY; if (st.phase !== 'hover') st.phase = 'rest';
   }
-  st.mode = m; $('bSize').textContent = m === 'toy' ? 'Life size' : 'Toy size';
-  setMsg(m === 'toy' ? 'Grab the car to pick it up. Point at a surface and press to place.' : 'Life size. Grab the car to turn it. Point at the floor to move it.');
+  st.mode = m;
+  setMsg(m === 'life' ? 'Life size. Grab the car to turn it. Point at the floor to move it.' : (m === 'mini' ? '1:64, for the desk. ' : '') + 'Grab the car to pick it up. Point at a surface and press to place.');
 }
 
 /* ---------- XR inputs ---------- */
@@ -242,7 +243,7 @@ function onPress(inp, squeeze) {
   const m = grabMatrix(inp, new THREE.Matrix4());
   // 1. near the car: grab it
   if (m) {
-    const p = new THREE.Vector3().setFromMatrixPosition(m), box = new THREE.Box3().setFromObject(car.body).expandByScalar(st.mode === 'toy' ? 0.05 : 0.15);
+    const p = new THREE.Vector3().setFromMatrixPosition(m), box = new THREE.Box3().setFromObject(car.body).expandByScalar(st.mode === 'mini' ? 0.035 : st.mode !== 'life' ? 0.05 : 0.15);
     if (box.containsPoint(p)) return grab(inp, m);
   }
   if (squeeze) return;
@@ -267,19 +268,19 @@ function place(pt) {
   const yaw = Math.atan2(p.x - pt.x, p.z - pt.z) + Math.PI / 2 + 0.6;   // nose roughly towards you, three-quarter view
   car.root.position.copy(pt); car.root.quaternion.setFromEuler(new THREE.Euler(0, yaw, 0));
   st.surfaceY = pt.y; st.surfacePt.copy(pt); st.phase = 'rest'; st.vel.set(0, 0, 0); bounce(0.6);
-  if (st.mode === 'toy') { st.toyPos = pt.clone(); st.toyYaw = yaw; }
-  setMsg(st.mode === 'toy' ? 'Pinch or grip the car to pick it up.' : 'Grab the car to turn it.');
+  if (st.mode !== 'life') { st.toyPos = pt.clone(); st.toyYaw = yaw; }
+  setMsg(st.mode !== 'life' ? 'Pinch or grip the car to pick it up.' : 'Grab the car to turn it.');
 }
 function grab(inp, m) {
   st.held = inp; st.phase = 'held'; st.vel.set(0, 0, 0);
   car.root.updateMatrixWorld();
-  if (st.mode === 'toy') inp.offset = m.clone().invert().multiply(car.root.matrixWorld);
+  if (st.mode !== 'life') inp.offset = m.clone().invert().multiply(car.root.matrixWorld);
   else { const p = new THREE.Vector3().setFromMatrixPosition(m); inp.ang0 = Math.atan2(p.x - car.root.position.x, p.z - car.root.position.z); inp.yaw0 = yawOf(car.root.quaternion); }
   inp.last.setFromMatrixPosition(m); inp.v.set(0, 0, 0);
 }
 function release() {
   const inp = st.held; st.held = null; if (!inp) return;
-  if (st.mode === 'toy') { st.phase = 'fall'; st.vel.copy(inp.v).clampLength(0, 3); }
+  if (st.mode !== 'life') { st.phase = 'fall'; st.vel.copy(inp.v).clampLength(0, 3); }
   else st.phase = 'rest';
 }
 
@@ -314,7 +315,7 @@ function firstXRFrame() {
   car.root.position.copy(at); car.root.quaternion.setFromEuler(new THREE.Euler(0, Math.atan2(d.x, d.z) + Math.PI / 2 + 0.6, 0));
   st.surfaceY = at.y; st.surfacePt.copy(at); st.toyPos = at.clone(); st.toyYaw = yawOf(car.root.quaternion);
   st.phase = st.xr === 'vr' ? 'rest' : 'hover';
-  pmesh.visible = true; $('bSize').textContent = 'Life size';
+  pmesh.visible = true;
   setMsg(st.xr === 'vr' ? 'Pinch or grip the car to pick it up.' : 'Point at a table and press to put the car down.');
 }
 
@@ -332,11 +333,14 @@ const rc = { on: false, c: null, inp: { steer: 0, throttle: 0, brake: 0, handbra
 const wallLines = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xe8402f, transparent: true, opacity: 0.45 }));
 wallLines.frustumCulled = false; wallLines.visible = false; scene.add(wallLines);
 const DRIVE_HELP = 'Left stick steers (up gas, down brake) · right trigger gas · right grip brake, hold to reverse · left trigger or A handbrake · B brings it back · Y stops';
-function rcPlace(again) {   // on the floor in front of you, pointing away; on a phone or PC where it stands
-  const S = rc.S, c = rc.c;
-  if (st.xr) { const { p, d } = headPose(); rc.o.set(p.x + d.x * (S < 1 ? 0.9 : 5), 0, p.z + d.z * (S < 1 ? 0.9 : 5)); c.th = Math.atan2(d.z, d.x); }
-  else if (!again) { rc.o.set(car.root.position.x, 0, car.root.position.z); c.th = -yawOf(car.root.quaternion); rc.th0 = c.th; }
-  else c.th = rc.th0;   // R: back to where the drive started
+function rcPlace(again) {
+  // v0.9 from where the car stands when it's put down within reach (on the floor or a desk); otherwise on the floor in front of you,
+  // pointing away. Again (B, or R): back to the start when that was off the floor (a desk), else in front of you again
+  const S = rc.S, c = rc.c, R = car.root;
+  const { p, d } = headPose(), near = Math.hypot(R.position.x - p.x, R.position.z - p.z) < 2.2;
+  if (again && (rc.o.y > 0.1 || !st.xr)) c.th = rc.th0;
+  else if (!again && (!st.xr || (st.phase === 'rest' && near && S < 1))) { rc.o.set(R.position.x, st.xr ? st.surfaceY : 0, R.position.z); c.th = -yawOf(R.quaternion); rc.th0 = c.th; }
+  else { rc.o.set(p.x + d.x * (S < 1 ? 0.9 : 5), 0, p.z + d.z * (S < 1 ? 0.9 : 5)); c.th = Math.atan2(d.z, d.x); rc.th0 = c.th; }
   Object.assign(c, { x: 0, z: 0, vx: 0, vz: 0, om: 0, sliding: false, speed: 0, vf: 0, vl: 0, cut: 0, hit: 0 });
   rc.inp.steer = 0; rc.acc = 0; rc.wallsAt = 0; staticWalls();
 }
@@ -354,10 +358,10 @@ function rcStart() {
 function rcStop() {
   if (!rc.on) return;
   rc.on = false; st.phase = 'rest'; st.wheelW = 0; car.body.rotation.x = 0; car.fronts.forEach((w) => w.rotation.y = 0);
-  const R = car.root; R.position.y = 0; st.surfaceY = 0; st.surfacePt.copy(R.position); if (st.mode === 'toy') { st.toyPos = R.position.clone(); st.toyYaw = yawOf(R.quaternion); }
+  const R = car.root; R.position.y = rc.o.y; st.surfaceY = rc.o.y; st.surfacePt.copy(R.position); if (st.mode !== 'life') { st.toyPos = R.position.clone(); st.toyYaw = yawOf(R.quaternion); }
   scene.fog = null; grid.position.set(0, 0, 0); plinth.visible = st.xr === 'vr'; wallLines.visible = false; Phys.setWalls([]); rc.ww = []; rcSound(false);
   $('bDrive').textContent = 'RC Drive'; $('bDrive').classList.remove('on'); $('pads').hidden = true;
-  setMsg(st.xr ? (st.mode === 'toy' ? 'Pinch or grip the car to pick it up.' : 'Grab the car to turn it.') : 'Drag to spin round the car.');
+  setMsg(st.xr ? (st.mode !== 'life' ? 'Pinch or grip the car to pick it up.' : 'Grab the car to turn it.') : 'Drag to spin round the car.');
 }
 // controller buttons: A/X size, B/Y lights; while driving: A handbrake (read with the pedals), B brings the car back, X lights, Y stops
 function rcButton(inp, b) {
@@ -402,7 +406,7 @@ function staticWalls() {
 }
 function setWorldWalls(W) {   // world metres -> game metres from the drive's start
   const S = rc.S, o = rc.o; Phys.setWalls(W.map((w) => [(w[0] - o.x) / S, (w[1] - o.z) / S, (w[2] - o.x) / S, (w[3] - o.z) / S]));
-  const pos = []; for (const w of W) pos.push(w[0], 0.01, w[1], w[2], 0.01, w[3]);
+  const pos = []; const wy = rc.o.y + 0.004; for (const w of W) pos.push(w[0], wy, w[1], w[2], wy, w[3]);
   wallLines.geometry.dispose(); wallLines.geometry = new THREE.BufferGeometry(); wallLines.geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   wallLines.visible = st.xr === 'mr' && W.length > 0; rc.nWalls = W.length; rc.ww = W;
 }
@@ -417,25 +421,28 @@ function hull(pts) {   // convex hull of [x, z] points (monotone chain)
   return lo.slice(0, -1).concat(up.slice(0, -1));
 }
 const ring = (h, out) => { if (h.length < 2) return; for (let k = 0; k < h.length; k++) { const a = h[k], b = h[(k + 1) % h.length]; if (h.length === 2 && k) break; out.push([a[0], a[1], b[0], b[1]]); } };
-function sceneWalls(frame, ref) {
-  const W = [], m = new THREE.Matrix4(), v = new THREE.Vector3(), lab = (o) => String(o.semanticLabel || '').toLowerCase();
+function sceneWalls(frame, ref, Y = 0) {   // v0.9 Y: the height the car drives at (the floor, or a desk top)
+  const W = [], m = new THREE.Matrix4(), v = new THREE.Vector3(), lab = (o) => String(o.semanticLabel || '').toLowerCase(), desk = Y > 0.1;
   if (frame.detectedPlanes) for (const pl of frame.detectedPlanes) {
-    const L = lab(pl); if (L === 'floor' || L === 'ceiling' || L === 'window') continue;
+    const L = lab(pl); if (L === 'ceiling' || L === 'window' || (L === 'floor' && !desk)) continue;
     const pose = frame.getPose(pl.planeSpace, ref); if (!pose || !pl.polygon || pl.polygon.length < 2) continue;
     m.fromArray(pose.transform.matrix); const pts = pl.polygon.map((q) => v.set(q.x, q.y, q.z).applyMatrix4(m).toArray());
-    const ys = pts.map((q) => q[1]), y0 = Math.min(...ys);
+    const ys = pts.map((q) => q[1]), y0 = Math.min(...ys), y1 = Math.max(...ys);
     if (pl.orientation === 'vertical') {
-      if (y0 > 0.3) continue;   // doesn't reach the floor (a picture, a window)
+      if (y0 > Y + 0.3 || y1 < Y + 0.02) continue;   // doesn't come down to where the car is (a picture, a window), or is below it
       let a = pts[0], b = pts[0], best = -1; for (const p of pts) for (const q of pts) { const d = (p[0] - q[0]) ** 2 + (p[2] - q[2]) ** 2; if (d > best) { best = d; a = p; b = q; } }
       if (best > 0.0025) W.push([a[0], a[2], b[0], b[2]]);
-    } else if (y0 > 0.08 && y0 < 0.65) ring(hull(pts.map((q) => [q[0], q[2]])), W);
+    } else if (desk && Math.abs(y0 - Y) < 0.06) ring(hull(pts.map((q) => [q[0], q[2]])), W);   // the desk it's on: its edge keeps it on
+    else if (y0 > Y + 0.08 && y0 < Y + 0.65) ring(hull(pts.map((q) => [q[0], q[2]])), W);   // low furniture (or a shelf on the desk)
   }
   if (frame.detectedMeshes) for (const ms of frame.detectedMeshes) {
     const L = lab(ms); if (L.includes('global') || L === 'floor' || L === 'ceiling' || L === 'window' || !ms.vertices) continue;
     const pose = frame.getPose(ms.meshSpace, ref); if (!pose) continue;
-    m.fromArray(pose.transform.matrix); const V = ms.vertices, pts = []; let y0 = 1e9;
-    for (let k = 0; k < V.length; k += 3) { v.set(V[k], V[k + 1], V[k + 2]).applyMatrix4(m); y0 = Math.min(y0, v.y); pts.push([v.x, v.z]); }
-    if (y0 < 0.3 && pts.length > 2) ring(hull(pts), W);
+    m.fromArray(pose.transform.matrix); const V = ms.vertices, pts = []; let y0 = 1e9, y1 = -1e9;
+    for (let k = 0; k < V.length; k += 3) { v.set(V[k], V[k + 1], V[k + 2]).applyMatrix4(m); y0 = Math.min(y0, v.y); y1 = Math.max(y1, v.y); pts.push([v.x, v.z]); }
+    if (pts.length < 3) continue;
+    if (desk && Math.abs(y1 - Y) < 0.06) ring(hull(pts), W);   // the desk itself, as a furniture volume: its outline
+    else if (y0 < Y + 0.3 && y1 > Y + 0.02) ring(hull(pts), W);   // furniture in the way (a monitor on the desk; a couch on the floor)
   }
   return W;
 }
@@ -443,14 +450,14 @@ function rcFrame(dt, frame) {
   const c = rc.c, R = car.root, S = rc.S;
   if (st.xr === 'mr' && frame && performance.now() > rc.wallsAt) {   // the room, once a second (it can change while the Quest refines it)
     rc.wallsAt = performance.now() + 1000;
-    try { roomWalls = sceneWalls(frame, renderer.xr.getReferenceSpace()); } catch (e) { roomWalls = []; }
+    try { roomWalls = sceneWalls(frame, renderer.xr.getReferenceSpace(), rc.o.y); } catch (e) { roomWalls = []; }
     staticWalls();
     if (!roomWalls.length && !rc.toldRoom) { rc.toldRoom = true; setMsg('No room found: set up your space in the Quest settings (Physical space) so the car can hit your walls.'); }
   }
   rcInput(dt);
   rc.acc += dt; let hit = 0;
   while (rc.acc >= STEP) { rc.acc -= STEP; Phys.stepCar(c, rc.inp, HP, STEP); hit = Math.max(hit, c.hit); }
-  R.position.set(rc.o.x + c.x * S, 0, rc.o.z + c.z * S); R.rotation.set(0, -c.th, 0);
+  R.position.set(rc.o.x + c.x * S, rc.o.y, rc.o.z + c.z * S); R.rotation.set(0, -c.th, 0);
   // looks: body roll from the cornering load, front wheels with the steering (or into the slide), wheels turning with the speed
   const roll = Math.max(-0.22, Math.min(0.22, -0.0045 * c.speed * c.om)); car.body.rotation.x += (roll - car.body.rotation.x) * Math.min(1, dt * 10);
   const st0 = rc.inp.steer, wIn = Math.min(1, Math.abs(st0) * 4), aimS = Math.max(-0.6, Math.min(0.6, c.slipSigned || 0)), sv = wIn * st0 * 0.5 + (1 - wIn) * aimS;
@@ -462,7 +469,17 @@ function rcFrame(dt, frame) {
   }
   if (!st.xr || st.xr === 'vr') grid.position.set(Math.round(R.position.x / 0.5) * 0.5, 0, Math.round(R.position.z / 0.5) * 0.5);   // the floor follows the car: it never ends
   rcSoundTick();
+  // v0.9 tyre smoke: from the rear tyres while they slide (the game's skid test), at the car's size
+  const I = rc.inp, braking = (I.brake > 0.5 || I.handbrake) && c.vf > 10, slipping = (c.sliding || braking) && c.speed > 6;
+  if (slipping) { const n = Math.min(4, Math.round(dt * 60 * Math.min(1.5, c.speed / 20) + Math.random())), cb = Math.cos(c.th), sb = Math.sin(c.th), back = -CAR.spec.length * 0.3 * S, side = CAR.spec.width * 0.42 * S;
+    for (let k = 0; k < n; k++) { const sd = (k % 2 ? 1 : -1) * side; rcPuff(R.position.x + cb * back - sb * sd, R.position.y, R.position.z + sb * back + cb * sd, S); } }
 }
+const SMOKE = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'), gr = g.createRadialGradient(32, 32, 2, 32, 32, 31);
+  gr.addColorStop(0, 'rgba(240,240,236,.9)'); gr.addColorStop(1, 'rgba(240,240,236,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })();
+const puffs = []; for (let i = 0; i < 140; i++) { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: SMOKE, transparent: true, depthWrite: false, opacity: 0 })); s.visible = false; s.life = 0; s.renderOrder = 5; scene.add(s); puffs.push(s); }
+let puffAt = 0;
+function rcPuff(x, y, z, S) { const s = puffs[puffAt = (puffAt + 1) % puffs.length]; s.position.set(x + (Math.random() - 0.5) * 0.3 * S, y + 0.35 * S, z + (Math.random() - 0.5) * 0.3 * S); s.life = 1; s.k = S; s.visible = true; }
+function puffTick(dt) { for (const s of puffs) if (s.visible) { s.life -= dt * 0.9; if (s.life <= 0) { s.visible = false; continue; } const g = (0.9 + (1 - s.life) * 3.2) * s.k; s.scale.set(g, g, 1); s.material.opacity = 0.5 * s.life; s.position.y += dt * 0.6 * s.k; } }
 
 // phone / PC: the camera keeps its place relative to the car
 const _rcLast = new THREE.Vector3();
@@ -622,7 +639,7 @@ renderer.setAnimationLoop((t, frame) => {
   // movement
   const R = car.root;
   if (st.phase === 'held' && st.held && grabMatrix(st.held, m4)) {
-    if (st.mode === 'toy') { m4.multiply(st.held.offset); m4.decompose(R.position, R.quaternion, tmpV); }
+    if (st.mode !== 'life') { m4.multiply(st.held.offset); m4.decompose(R.position, R.quaternion, tmpV); }
     else { const p = tmpV.setFromMatrixPosition(m4), a = Math.atan2(p.x - R.position.x, p.z - R.position.z); R.quaternion.setFromEuler(new THREE.Euler(0, st.held.yaw0 + (a - st.held.ang0), 0)); }
   } else if (st.phase === 'drive') {
     rcFrame(dt, frame);
@@ -639,7 +656,7 @@ renderer.setAnimationLoop((t, frame) => {
   } else if (st.phase === 'hover') {
     R.position.y = st.surfaceY + Math.sin(t / 600) * 0.01; R.rotateY(dt * 0.5);
   }
-  coneTick(dt);
+  coneTick(dt); puffTick(dt);
   R.scale.setScalar(st.scale);
   car.shadow.visible = st.phase === 'rest' || st.phase === 'drive';
   // suspension bounce and wheel spin
