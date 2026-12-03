@@ -24,7 +24,8 @@ for cid in ids:
         cars = open(os.path.join(src, 'src/game/cars.js')).read()
         m = re.search(r"'%s':\s*\{" % cid, cars)
         end = re.search(r"\n  '[\w]+':\s*\{", cars[m.end():]); blk = cars[m.start():m.end() + (end.start() if end else 4000)]
-    mdl = re.findall(r"\bmodel:\s*'(\w+)'", blk)[-1]   # the mesh key (the first model: is the display name)
+    kit = re.search(r"\bkit:\s*\{\s*part:\s*'(\w+)',\s*model:\s*'(\w+)',\s*name:\s*'([^']*)'\s*\}", blk)   # v0.95 a body kit (visual only)
+    mdl = re.findall(r"\bmodel:\s*'(\w+)'", blk[:kit.start()] if kit else blk)[-1]   # the mesh key (the first model: is the display name; v0.95 not the kit's)
     data = json.loads(re.search(r'const MODEL_%s = (\{.*?\});[^\n]*\n' % mdl.upper(), models).group(1))
     spec = {}
     block = cars[m.start():m.end() + 2000]
@@ -33,6 +34,7 @@ for cid in ids:
         if v:
             s = v.group(1)
             spec[k] = s.strip("'") if s.startswith("'") else int(s, 16) if s.startswith('0x') else s == 'true' if s in ('true', 'false') else float(s)
+    spec['awd'] = bool(re.search(r"\bawd:\s*true", blk))   # v0.95 AWD cars lay tyre marks with all four wheels (only this car's own block)
     ws = re.search(r"wheelSize:\s*(\d+)", block); rs = re.search(r"rimStyle:\s*'(\w+)'", block)
     spec['wheelSize'] = int(ws.group(1)) if ws else 17
     spec['rimStyle'] = rs.group(1) if rs else 'drift6'
@@ -47,8 +49,14 @@ process.stdout.write(JSON.stringify(o));''' % (spec['rimStyle'], spec['wheelRadi
     handling = json.loads(subprocess.run(['node', '-e', 'process.stdout.write(JSON.stringify(%s))' % h.group(1)], capture_output=True, text=True, check=True).stdout) if h else None
     out = {'id': cid, 'wheel': wheel, 'spec': spec, 'credit': CREDITS.get(cid, ''), 'model': data}
     if handling: out['handling'] = handling
+    if kit:   # v0.95 the body kit's model, fitted when the signed-in player has it on (garage body[car] == 'kit' and the part owned)
+        out['kit'] = {'part': kit.group(1), 'name': kit.group(3), 'model': json.loads(re.search(r'const MODEL_%s = (\{.*?\});[^\n]*\n' % kit.group(2).upper(), models).group(1))}
     json.dump(out, open('cars/%s.json' % cid, 'w'), separators=(',', ':'))
     print(cid, spec, os.path.getsize('cars/%s.json' % cid))
+
+# v0.95 the game's wheel builder for the browser (any style, size and colour from the player's garage): lib/wheels.js
+open('lib/wheels.js', 'w').write('// Copied from the Slideways repo (tools/wheels/wheels.js) by tools/sync_cars.py: do not edit here.\n'
+    + open(os.path.join(src, 'tools/wheels/wheels.js')).read() + '\nexport { wheelData, WHEEL_STYLES, DEFAULT_WHEEL };\n')
 
 # v0.85 the garage's car picker: every drivable car (one with handling), by name
 import glob
