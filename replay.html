@@ -90,6 +90,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFactory.js';
 import { XRHandModelFactory } from 'three/addons/webxr/XRHandModelFactory.js';
 import { loadCar, buildCar, toonMat } from './lib/car.js';
+import { DEFAULT_WHEEL } from './lib/wheels.js';
 import { makeSfx, gearTops, BANG_B64 } from './lib/sfx.js';
 import { loadScenery } from './lib/scenery.js';
 
@@ -495,8 +496,22 @@ function makeSiren(c, dest) {
   f.type = 'lowpass'; f.frequency.value = 2400; l.connect(lg); lg.connect(o.frequency); o.connect(f); f.connect(g); g.gain.value = 0; g.connect(dest); o.start(); l.start();
   return { set(on, t) { g.gain.setTargetAtTime(on ? 0.09 : 0, t, on ? 0.1 : 0.05); }, stop() { try { o.stop(); l.stop(); g.disconnect(); } catch (e) {} } };
 }
+// v0.98 (game v9.32) the driver's set-up for this car, as the garage's lookOf: the server's run.look (fitted wheel or sprayed stock rims, owned
+// spacers / camber / kit) and run.coil. Older replies have no look: stock wheels in the car's colour
+const clampI = (v, lo, hi, d) => { v = Math.round(+v); return isNaN(v) ? d : Math.max(lo, Math.min(hi, v)); };
+function runLook(r) {
+  const D = CARS[r.car], S = D.spec, L = r.look || {}, out = {}, pr = (m, lo, hi) => Array.isArray(m) ? [clampI(m[0], lo, hi, 0), clampI(m[1], lo, hi, 0)] : [0, 0];
+  if (Array.isArray(r.coil)) out.coil = [clampI(r.coil[0], -60, 30, 0), clampI(r.coil[1], -60, 30, 0), clampI(r.coil[2], 0, 10, 0)];
+  if (!r.look) return out;
+  const w = L.wheel && typeof L.wheel.style === 'string' ? L.wheel : null;
+  out.wheel = w ? { style: w.style, inches: clampI(w.size, 13, 20, 17), col: Number.isInteger(w.col) ? w.col : S.wheel, item: true }
+    : { style: S.rimStyle || DEFAULT_WHEEL, inches: clampI((D.handling || {}).wheelSize || S.wheelSize, 13, 20, 17), col: Number.isInteger(L.rim) ? L.rim : S.wheel };
+  out.kit = !!(D.kit && Array.isArray(L.kit) && L.kit.indexOf(D.kit.part) >= 0);
+  out.spc = pr(L.spc, 0, 100); out.cmb = pr(L.cmb, -8, 4);
+  return out;
+}
 const racers = R.runs.map((r, i) => {
-  const pol = PU && r.role === 'police', car = buildCar(CARS[modelOf(r)], pol ? undefined : r.paint, pol || !Array.isArray(r.coil) ? {} : { coil: r.coil });   // game v9.2: the driver's coilovers
+  const pol = PU && r.role === 'police', car = buildCar(CARS[modelOf(r)], pol ? undefined : r.paint, pol ? {} : runLook(r));   // the driver's wheels, parts and coilovers
   world.add(car.root);
   if (pol) car.root.scale.setScalar(CARS[r.car].spec.length / CARS.police.spec.length);   // the game draws it at the target car's length
   car.shadow.scale.set(0.9, 0.9, 1);
