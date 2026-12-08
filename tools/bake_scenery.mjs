@@ -9,7 +9,7 @@ const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT || 'playwright');
 const [SRC, ...want] = process.argv.slice(2);
 const NIGHT_KEY = { touge: 'tougeNight', forest: 'gfNight', ridge: 'rdgNight', pigeon: 'pgNight', oni: 'oniNight', midlake: 'mlNight', pandora: 'pdNight',
-  cg2_up: 'cgNight', cg2_down: 'cgNight', sakura06: 'skNight', cr_up: 'crNight', cr_down: 'crNight', hr_up: 'hrNight', hr_down: 'hrNight' };
+  cg2_up: 'cgNight', cg2_down: 'cgNight', sakura06: 'skNight', farmer: 'fmNight', cr_up: 'crNight', cr_down: 'crNight', hr_up: 'hrNight', hr_down: 'hrNight' };
 const tracks = want.length ? want : JSON.parse(fs.readFileSync('tracks/index.json', 'utf8')).map((t) => t.track);
 const TEX_MAX = 2048;   // full size: some tracks paint the whole ground and road into one big texture
 

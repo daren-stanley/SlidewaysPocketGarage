@@ -7,10 +7,10 @@ import fs from 'node:fs'; import path from 'node:path'; import vm from 'node:vm'
 const [SRC, ...want] = process.argv.slice(2);
 const TITLE = { touge: 'Mountain Pass', forest: 'Green Forest', akiba: 'Akihabara', cr_up: 'Český Ráj uphill', cr_down: 'Český Ráj downhill',
   hr_up: 'Haruna uphill', hr_down: 'Haruna downhill', ridge: 'The Ridge', pigeon: 'Pigeon Corner', oni: 'Gravel Trap', midlake: 'Midlake', pandora: 'Lap-Land',
-  cg2_up: 'Cheese Valley uphill', cg2_down: 'Cheese Valley downhill', sakura06: 'Sakura Loop' };
+  cg2_up: 'Cheese Valley uphill', cg2_down: 'Cheese Valley downhill', sakura06: 'Sakura Loop', farmer: 'Big Farmer' };
 // board key prefix (cr2_ for Český Ráj) and whether it has a night version
 const KEY = { cr_up: 'cr2_up', cr_down: 'cr2_down' };
-const NIGHT = new Set(['pandora', 'midlake', 'oni', 'pigeon', 'ridge', 'touge', 'forest', 'cr_up', 'cr_down', 'hr_up', 'hr_down', 'cg2_up', 'cg2_down', 'sakura06']);
+const NIGHT = new Set(['pandora', 'midlake', 'oni', 'pigeon', 'ridge', 'touge', 'forest', 'cr_up', 'cr_down', 'hr_up', 'hr_down', 'cg2_up', 'cg2_down', 'sakura06', 'farmer']);
 const THEME = { pandora: 'snow', akiba: 'city', oni: 'quarry', sakura06: 'sakura', oval: 'oval', midlake: 'lake' };
 const tracks = want.length ? want : Object.keys(TITLE);
 

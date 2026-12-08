@@ -88,5 +88,11 @@
   "key": "sakura06",
   "title": "Sakura Loop",
   "night": true
+ },
+ {
+  "track": "farmer",
+  "key": "farmer",
+  "title": "Big Farmer",
+  "night": true
  }
 ]
