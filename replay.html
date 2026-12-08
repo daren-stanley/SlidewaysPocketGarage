@@ -72,6 +72,7 @@
     <button id="bSnd">🔊 Sound</button>
     <button id="bLights">💡 Lights</button>
     <button id="bSiren" hidden title="Police lights and siren">🚨 Siren</button>
+    <button id="bSnow" hidden title="Falling snow over the board">❄ Snow</button>
     <button id="bLoop" class="on" title="Start again when everyone has finished">🔁 Loop</button>
     <a href="replays.html" class="pg">Replays</a>
     <a href="index.html" class="pg">Garage</a>
@@ -93,6 +94,7 @@ import { loadCar, buildCar, toonMat } from './lib/car.js';
 import { DEFAULT_WHEEL } from './lib/wheels.js';
 import { makeSfx, gearTops, BANG_B64 } from './lib/sfx.js';
 import { loadScenery } from './lib/scenery.js';
+import { createSnowfall } from './lib/snowfall.js';
 
 const VERSION = 'v0.8';
 // v0.6 in-game mode (?embed=1): Slideways opens this page full screen in an iframe; no VR, a close button, sign-in handed over by the game
@@ -368,6 +370,14 @@ const SX = (G.nx - 1) * G.cell, SZ = (G.nz - 1) * G.cell;
 // long stages are scaled down so the board still fits a table (about 1.3 m) or a room (about 4 m)
 { const big = Math.max(SX, SZ), kT = Math.min(1 / 180, 1.3 / big), kF = Math.min(1 / 80, 4 / big);
   SIZES[0].k = kT; SIZES[0].name = 'Table 1:' + Math.round(1 / kT); SIZES[1].k = kF; SIZES[1].name = 'Floor 1:' + Math.round(1 / kF); }
+// v0.99 snow-globe snowfall on snowy boards (Lap-Land): it falls through the air over the board, from a ceiling about a third of the
+// board's length above the highest ground (lib/snowfall.js). ❄ Snow on the wrist panel and the page; on by default, remembered
+const SNOWY = B.theme === 'snow' || QS.get('snow') === '1';   // ?snow=1 tries it on any board
+let SNOW_ON = true; try { SNOW_ON = localStorage.getItem('pgSnow') !== '0'; } catch (e) {}
+const snow = SNOWY ? createSnowfall({ box: { x0: G.x0, x1: G.x0 + SX, z0: G.z0, z1: G.z0 + SZ, top: yMax + 0.3 * Math.max(SX, SZ) }, groundY: gridY, night: NIGHT }) : null;
+if (snow) { world.add(snow.points); snow.setOn(SNOW_ON); }
+const _sc = new THREE.Vector3();
+const snowCam = () => { (renderer.xr.isPresenting ? renderer.xr.getCamera() : camera).getWorldPosition(_sc); world.updateMatrixWorld(); return world.worldToLocal(_sc); };
 { // terrain, coloured by distance from the road and by height
   const pos = new Float32Array(G.nx * G.nz * 3), col = new Float32Array(G.nx * G.nz * 3), idx = [];
   const cAsph = new THREE.Color(TH[3]), cRun = new THREE.Color(TH[2]), cLo = new THREE.Color(TH[0]), cHi = new THREE.Color(TH[1]), c = new THREE.Color();
@@ -726,6 +736,7 @@ function applyScale() {
   tagLift = place.life ? 2.4 : Math.max(6, 0.04 / place.k);
   racers.forEach((P) => P.tag.scale.set(tw, tw * (P.tagH || 128) / TAG_W, 1));
   audioScale();
+  if (snow) snow.setView(place.k, place.life, place.life ? snowCam() : null);
 }
 applyScale();
 
@@ -744,10 +755,10 @@ function panelSize() {   // the panel grows upwards from the wrist when the grid
 }
 panelSize();
 // v0.7: rows of four; ids: 0 rewind, 1 play, 2 speed, 3 size, 4 display, 5 loop, 6 replays (the picker), 8 exit (7 sound, 9 slider);
-// v0.8 third row: 10 headlights, 11 lights & siren (Pursuit only)
-const ROWS = [[0, 1, 2, 3], [4, 5, 6, 8], PU ? [10, 11] : [10]], BY = [58, 128, 198], BH = 62, BW = 150, BS = 156;
+// v0.8 third row: 10 headlights, 11 lights & siren (Pursuit only); v0.99 12 snow (snowy boards only)
+const ROWS = [[0, 1, 2, 3], [4, 5, 6, 8], [10].concat(PU ? [11] : [], SNOWY ? [12] : [])], BY = [58, 128, 198], BH = 62, BW = 150, BS = 156;
 const BTN = (id) => [pb.dir < 0 && pb.playing ? '⏩ FORWARD' : '⏪ REWIND', pb.playing && pb.dir > 0 ? '❚❚ PAUSE' : '▶ PLAY', SPEEDS[pb.speedIdx] + '× SPEED', SIZES[place.sizeIdx].label + ' SIZE',
-  '▦ DISPLAY', LOOP ? '🔁 LOOP ON' : '🔁 LOOP OFF', '☰ REPLAYS', '', 'EXIT', '', LIGHTS ? '💡 LIGHTS ON' : '💡 LIGHTS OFF', LB ? '🚨 SIREN ON' : '🚨 SIREN OFF'][id];
+  '▦ DISPLAY', LOOP ? '🔁 LOOP ON' : '🔁 LOOP OFF', '☰ REPLAYS', '', 'EXIT', '', LIGHTS ? '💡 LIGHTS ON' : '💡 LIGHTS OFF', LB ? '🚨 SIREN ON' : '🚨 SIREN OFF', SNOW_ON ? '❄ SNOW ON' : '❄ SNOW OFF'][id];
 const SL = { x: 24, y: 296, w: PW - 48, h: 44 }, SND_X = 330, SND_W = 140;
 let panelHover = -1;
 const shortName = (t, n) => t.length > n ? t.slice(0, n - 1) + '…' : t;
@@ -760,7 +771,7 @@ function drawPanel() {
   g.fillStyle = '#f3f1ea'; g.font = '800 19px system-ui'; g.fillText(AU.on ? '🔊 SOUND' : '🔇 MUTED', SND_X + SND_W / 2, 36);
   ROWS.forEach((row, ry) => row.forEach((id, c) => {
     const x = 8 + c * BS, y = BY[ry], act = (id === 0 && pb.dir < 0 && pb.playing) || (id === 1 && !pb.playing) || (id === 4 && dispOpen);
-    g.fillStyle = panelHover === id ? '#e8402f' : act ? '#7a2a22' : (id === 5 && LOOP) || (id === 10 && LIGHTS) || (id === 11 && LB) ? '#2f7a3a' : id === 8 ? '#4a2228' : '#2b3142'; g.beginPath(); g.roundRect(x, y, BW, BH, 14); g.fill();
+    g.fillStyle = panelHover === id ? '#e8402f' : act ? '#7a2a22' : (id === 5 && LOOP) || (id === 10 && LIGHTS) || (id === 11 && LB) || (id === 12 && SNOW_ON) ? '#2f7a3a' : id === 8 ? '#4a2228' : '#2b3142'; g.beginPath(); g.roundRect(x, y, BW, BH, 14); g.fill();
     g.fillStyle = '#f3f1ea'; g.font = '800 20px system-ui'; g.fillText(BTN(id), x + BW / 2, y + 39);
   }));
   // slider: lap markers for each driver, then the handle
@@ -822,6 +833,7 @@ function pressBtn(i) {
   else if (i === 6) { openPicker(); }
   else if (i === 10) { LIGHTS = !LIGHTS; applyLights(); }
   else if (i === 11) { LB = !LB; try { localStorage.setItem('pgSiren', LB ? '1' : '0'); } catch (e) {} }
+  else if (i === 12 && snow) { SNOW_ON = !SNOW_ON; snow.setOn(SNOW_ON); try { localStorage.setItem('pgSnow', SNOW_ON ? '1' : '0'); } catch (e) {} }
   else if (i === 8) { const s = renderer.xr.getSession(); if (s) s.end(); }
   else if (i === 7) { if (!(AU.born && performance.now() - AU.born < 500)) AU.on = !AU.on; audioInit(); }
   syncButtons(); drawPanel();
@@ -1054,6 +1066,7 @@ const frameFn = (now, frame) => {
   if (pb.t <= T0) { pb.t = T0; if (pb.dir < 0) { pb.dir = 1; pb.playing = false; syncButtons(); } }
   poseCars(pb.t - before);
   audioTick();
+  if (snow && SNOW_ON) snow.update(dt, now / 1000, place.life ? snowCam() : null, renderer.xr.isPresenting ? 1 : 1.8);   // v0.99 snowfall: falls in real time, whatever the replay is doing
   boardT -= dt;
   if (boardT <= 0) { boardT = 0.1; updateBoards(); }
   if (!renderer.xr.isPresenting) { if (view.mode === 'board') orbit.update(); else viewCam(); }
@@ -1088,7 +1101,7 @@ function updateBoards() {
 let scrubbing2D = false;
 function syncButtons() {
   $('bPlay').textContent = pb.playing && pb.dir > 0 ? '❚❚ Pause' : '▶ Play';
-  $('bRew').classList.toggle('on', pb.playing && pb.dir < 0); $('bDisp').classList.toggle('on', pageDisp); $('bSnd').textContent = AU.on ? '🔊 Sound' : '🔇 Muted'; $('bSpeed').textContent = SPEEDS[pb.speedIdx] + '×'; $('bLoop').classList.toggle('on', LOOP); $('bLights').classList.toggle('on', LIGHTS); $('bSiren').classList.toggle('on', LB); $('bSiren').hidden = !PU;
+  $('bRew').classList.toggle('on', pb.playing && pb.dir < 0); $('bDisp').classList.toggle('on', pageDisp); $('bSnd').textContent = AU.on ? '🔊 Sound' : '🔇 Muted'; $('bSpeed').textContent = SPEEDS[pb.speedIdx] + '×'; $('bLoop').classList.toggle('on', LOOP); $('bLights').classList.toggle('on', LIGHTS); $('bSiren').classList.toggle('on', LB); $('bSiren').hidden = !PU; $('bSnow').hidden = !SNOWY; $('bSnow').classList.toggle('on', SNOW_ON);
 }
 $('bRew').onclick = () => pressBtn(0);
 $('bPlay').onclick = () => pressBtn(1);
@@ -1097,6 +1110,7 @@ $('bSnd').onclick = () => pressBtn(7);
 $('bLoop').onclick = () => pressBtn(5);
 $('bLights').onclick = () => pressBtn(10);
 $('bSiren').onclick = () => pressBtn(11);
+$('bSnow').onclick = () => pressBtn(12);
 
 const tr = $('tRange');
 on(tr, 'pointerdown', () => { scrubbing2D = true; pb.scrub = true; });
@@ -1116,7 +1130,7 @@ on($('disp'), 'click', (e) => { const b = e.target.closest('button'); if (!b) re
 camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
 syncButtons(); drawPanel(); drawDispHTML(); updateBoards();
 syncView();
-window.RP = { chaseEnd, get ENDT() { return ENDT; }, get T1() { return T1; }, TGT, BUST, sceneKids: () => scene.children.length, goFollow, SPOTS, view, goSpot, goRoof, exitView, pins, pb, racers, dio, place, setSize, pressBtn, T0, camera, orbit, AU, markU, DISP, drawPanel, pc, pmesh, panelHit };   // test hook
+window.RP = { snow, chaseEnd, get ENDT() { return ENDT; }, get T1() { return T1; }, TGT, BUST, sceneKids: () => scene.children.length, goFollow, SPOTS, view, goSpot, goRoof, exitView, pins, pb, racers, dio, place, setSize, pressBtn, T0, camera, orbit, AU, markU, DISP, drawPanel, pc, pmesh, panelHit };   // test hook
 if (st.xr) { scene.background = st.xr === 'mr' ? null : BG; room.visible = st.xr === 'vr'; pins.visible = false; }
 audioAttach();
 return {
