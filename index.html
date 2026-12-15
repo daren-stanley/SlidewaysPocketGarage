@@ -141,7 +141,8 @@ function lookOf(D) {   // { paint, look } for buildCar: your set-up for this car
   const pr = (m, lo, hi) => m && Array.isArray(m[id]) ? [clampI(m[id][0], lo, hi, 0), clampI(m[id][1], lo, hi, 0)] : [0, 0];
   return { paint: g.paints && Number.isInteger(g.paints[id]) ? g.paints[id] : null,
     look: { wheel, kit: !!(D.kit && own(D.kit.part) && g.body && g.body[id] === 'kit'), spc: own('spacers') ? pr(g.spc, 0, 100) : [0, 0], cmb: own('camber') ? pr(g.cmb, -8, 4) : [0, 0],
-      coil: own('coilovers') && g.coil && Array.isArray(g.coil[id]) ? [clampI(g.coil[id][0], -60, 30, 0), clampI(g.coil[id][1], -60, 30, 0), clampI(g.coil[id][2], 0, 10, 0)] : [0, 0, 0] } };   // game v9.2 coilovers
+      coil: own('coilovers') && g.coil && Array.isArray(g.coil[id]) ? [clampI(g.coil[id][0], -60, 30, 0), clampI(g.coil[id][1], -60, 30, 0), clampI(g.coil[id][2], 0, 10, 0)] : [0, 0, 0],   // game v9.2 coilovers
+      lv: g.lv && g.lv[id] && typeof g.lv[id] === 'object' ? g.lv[id] : undefined } };   // v1.1 (game v10.3) your saved livery
 }
 const WNAME = { drift6: 'Drift 6', sportex5: 'Sport Ex 5', sportex6: 'Sport Ex 6', sportex7: 'Sport Ex 7', hunter: 'Hunter', hunter10: 'Hunter 10', hunter12: 'Hunter 12' };
 function lookLine(D) {   // a short description of your set-up, for the car list

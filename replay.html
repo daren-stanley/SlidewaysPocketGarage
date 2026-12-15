@@ -518,6 +518,7 @@ function runLook(r) {
     : { style: S.rimStyle || DEFAULT_WHEEL, inches: clampI((D.handling || {}).wheelSize || S.wheelSize, 13, 20, 17), col: Number.isInteger(L.rim) ? L.rim : S.wheel };
   out.kit = !!(D.kit && Array.isArray(L.kit) && L.kit.indexOf(D.kit.part) >= 0);
   out.spc = pr(L.spc, 0, 100); out.cmb = pr(L.cmb, -8, 4);
+  if (L.lv && typeof L.lv === 'object') out.lv = L.lv;   // v1.1 (game v10.3) the driver's saved stripes and decals
   return out;
 }
 const racers = R.runs.map((r, i) => {
