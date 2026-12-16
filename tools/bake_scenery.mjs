@@ -8,18 +8,21 @@ import fs from 'node:fs'; import path from 'node:path'; import crypto from 'node
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT || 'playwright');
 const [SRC, ...want] = process.argv.slice(2);
-const NIGHT_KEY = { touge: 'tougeNight', forest: 'gfNight', ridge: 'rdgNight', pigeon: 'pgNight', oni: 'oniNight', midlake: 'mlNight', pandora: 'pdNight',
+const NIGHT_KEY = { oval: 'ovNight', touge: 'tougeNight', forest: 'gfNight', ridge: 'rdgNight', pigeon: 'pgNight', oni: 'oniNight', midlake: 'mlNight', pandora: 'pdNight',
   cg2_up: 'cgNight', cg2_down: 'cgNight', sakura06: 'skNight', farmer: 'fmNight', cr_up: 'crNight', cr_down: 'crNight', hr_up: 'hrNight', hr_down: 'hrNight' };
 const tracks = want.length ? want : JSON.parse(fs.readFileSync('tracks/index.json', 'utf8')).map((t) => t.track);
 const TEX_MAX = 2048;   // full size: some tracks paint the whole ground and road into one big texture
 
 let html = fs.readFileSync(path.join(SRC, 'game', 'drift-prototype.html'), 'utf8');
 { const i = html.indexOf('function updateCity'), e = html.indexOf('</script>', i), j = html.slice(0, e).lastIndexOf('})();');
-  html = html.slice(0, j) + 'globalThis.__sw = { loadTrack, trackGroup, UI, scene, hemi, sun, adsUpdate, get ADX() { return ADX; } };\n' + html.slice(j); }
+  html = html.slice(0, j) + 'globalThis.__sw = { loadTrack, trackGroup, UI, scene, hemi, sun, adsUpdate, get ADX() { return ADX; }, get STX() { return STX; }, stadiumOn() { ST_ON = true; } };\n' + html.slice(j); }
 
 // runs in the page: export the loaded track's scenery inside the board rectangle
 function exportScene({ rect, texMax }) {
   const S = globalThis.__sw, T = THREE; S.scene.updateMatrixWorld(true);
+  // v1.2 Stadium: what moves there keeps a tag ('an') the loader animates: LED ribbon, pitch boards, screens, the hopping crowd; the beams go out as a list
+  const X = S.STX, anim = (m) => !X ? '' : m.map && m.map === X.led ? 'led' : m.map && m.map === X.bl ? 'bl' : m.map && m.map === X.scr ? 'scr' : m.customProgramCacheKey && /stHop/.test(String(m.customProgramCacheKey)) ? 'hop' : '';
+  const beamSet = new Set(X ? X.beams.map((b) => b.m) : []), glows = [];
   const groups = new Map(), texs = new Map(), texOut = [];
   const shown = (o) => { for (let p = o; p; p = p.parent) if (!p.visible) return false; return true; };
   function texId(t) {
@@ -36,7 +39,7 @@ function exportScene({ rect, texMax }) {
     const grad = m.gradientMap && m.gradientMap.image && m.gradientMap.image.data ? Array.from(m.gradientMap.image.data) : null;
     const em = m.emissive && (m.emissive.r || m.emissive.g || m.emissive.b) ? m.emissive.getHex() : 0;
     const s = { k: kind, map, tr: m.transparent ? 1 : 0, op: Math.round((m.opacity == null ? 1 : m.opacity) * 100) / 100, side: m.side, at: m.alphaTest || 0, dw: m.depthWrite ? 1 : 0, dt: m.depthTest ? 1 : 0,
-      bl: m.blending, em, ei: em ? Math.round((m.emissiveIntensity || 1) * 100) / 100 : 0, grad, fl: m.flatShading ? 1 : 0, va: m.vertexColors && false ? 1 : 0 };
+      bl: m.blending, em, ei: em ? Math.round((m.emissiveIntensity || 1) * 100) / 100 : 0, grad, fl: m.flatShading ? 1 : 0, va: m.vertexColors && false ? 1 : 0 }; const an = anim(m); if (an) s.an = an;
     return [JSON.stringify(s), s];
   }
   const P = [[1, 0, -rect.x0], [-1, 0, rect.x1], [0, 1, -rect.z0], [0, -1, rect.z1]];   // keep a*x + b*z + c >= 0
@@ -51,10 +54,19 @@ function exportScene({ rect, texMax }) {
     return poly;
   }
   const mW = new T.Matrix4(), mI = new T.Matrix4(), nM = new T.Matrix3(), v = new T.Vector3(), n = new T.Vector3(), cI = new T.Color(), uvM = new T.Matrix3();
+  // the Stadium's lamp glows are quads turned to the game's fixed camera: here the camera moves, so they go out as sprites
+  function isGlow(o) {
+    const g = o.geometry, p = g.attributes.position, c = g.attributes.color, m = o.material; if (g.index || !c || !m.map || m.blending !== T.AdditiveBlending || p.count % 6) return false;
+    const a = new T.Vector3().fromBufferAttribute(p, 0), b = new T.Vector3().fromBufferAttribute(p, 1), d = new T.Vector3().fromBufferAttribute(p, 2); if (a.distanceTo(b) < 5 || Math.abs(d.y - a.y) < 1) return false;
+    for (let i = 0; i < p.count; i += 6) { a.fromBufferAttribute(p, i); b.fromBufferAttribute(p, i + 1); d.fromBufferAttribute(p, i + 2); const w = a.distanceTo(b); a.add(d).multiplyScalar(0.5);
+      glows.push({ p: a.toArray().map((q) => Math.round(q * 100) / 100), w: Math.round(w * 100) / 100, h: Math.round(w * 100) / 100, map: texId(m.map), c: new T.Color(c.getX(i), c.getY(i), c.getZ(i)).getHex(), op: m.opacity, add: 1, dt: 1 }); }
+    return true;
+  }
   let skipped = { points: 0, sprites: 0, lines: 0 };
   S.trackGroup.traverse((o) => {
     if (o.isPoints) skipped.points++; if (o.isSprite) skipped.sprites++; if (o.isLine) skipped.lines++;
-    if (!o.isMesh || o.isSprite || !shown(o)) return;
+    if (!o.isMesh || o.isSprite || !shown(o) || beamSet.has(o)) return;
+    if (X && isGlow(o)) return;
     const geo = o.geometry, pa = geo.attributes.position; if (!pa) return;
     if (!geo.attributes.normal) geo.computeVertexNormals();
     const na = geo.attributes.normal, ca = geo.attributes.color, ua = geo.attributes.uv, ix = geo.index ? geo.index.array : null, cnt = ix ? ix.length : pa.count;
@@ -67,12 +79,13 @@ function exportScene({ rect, texMax }) {
       for (const [r0, r1, mi] of ranges) {
         const m = mats[mi]; if (!m || m.visible === false || (m.transparent && m.opacity < 0.02)) continue;
         if (m.isShaderMaterial || m.isRawShaderMaterial || m.isPointsMaterial) continue;
-        const [key, s] = sigOf(m); let G = groups.get(key); if (!G) groups.set(key, G = { s, uv: s.map >= 0, v: [] });
+        const [key, s] = sigOf(m); let G = groups.get(key); if (!G) groups.set(key, G = { s, uv: s.map >= 0 || s.an === 'hop', v: [] });
         const mc = m.color || new T.Color(1, 1, 1), useVC = !!m.vertexColors && ca;
         if (m.map) { m.map.updateMatrix(); uvM.copy(m.map.matrix); }
         const vert = (k) => { const i = ix ? ix[k] : k; v.fromBufferAttribute(pa, i).applyMatrix4(mW); n.fromBufferAttribute(na, i).applyMatrix3(nM).normalize();
           let r = mc.r, g = mc.g, b = mc.b; if (useVC) { r *= ca.getX(i); g *= ca.getY(i); b *= ca.getZ(i); } if (ic) { r *= ic.r; g *= ic.g; b *= ic.b; }
           let u = 0, w = 0; if (G.uv && ua) { const uu = ua.getX(i), vv = ua.getY(i), e = uvM.elements; u = e[0] * uu + e[3] * vv + e[6]; w = e[1] * uu + e[4] * vv + e[7]; }
+          if (s.an === 'hop') { const e = mI.elements, f = e[12] * 7.31; u = (e[12] * 0.35 + e[14] * 1.9) % (Math.PI * 2); w = f - Math.floor(f) >= 0.35 ? 1 : 0; }   // each one's beat, and whether it hops
           return [v.x, v.y, v.z, n.x, n.y, n.z, r, g, b, u, w]; };
         for (let k = r0; k + 2 < r1 + 0 && k + 2 < cnt; k += 3) {
           const tri = [vert(k), vert(k + 1), vert(k + 2)];
@@ -117,9 +130,11 @@ function exportScene({ rect, texMax }) {
   S.trackGroup.traverse((o) => { if (!o.isSprite || !shown(o)) return; o.getWorldPosition(sp); o.getWorldScale(ss);
     if (sp.x < rect.x0 || sp.x > rect.x1 || sp.z < rect.z0 || sp.z > rect.z1) return; const m = o.material;
     spr.push({ p: [sp.x, sp.y, sp.z].map((a) => Math.round(a * 100) / 100), w: Math.round(ss.x * 100) / 100, h: Math.round(ss.y * 100) / 100, map: texId(m.map), c: m.color.getHex(), op: Math.round(m.opacity * 100) / 100, add: m.blending === T.AdditiveBlending ? 1 : 0, dt: m.depthTest ? 1 : 0 }); });
+  spr.push(...glows);
+  const beams = X ? X.beams.map((b) => ({ p: b.m.position.toArray().map((q) => Math.round(q * 100) / 100), l: b.m.geometry.parameters.height, r: b.m.geometry.parameters.radiusBottom, o: b.m.material.opacity, k: b.kind, i: b.i })) : [];
   const light = { bg: S.scene.background ? S.scene.background.getHex() : 0, hc: S.hemi.color.getHex(), hg: S.hemi.groundColor.getHex(), hi: S.hemi.intensity, sc: S.sun.color.getHex(), si: S.sun.intensity,
     sd: S.sun.position.clone().normalize().toArray().map((a) => Math.round(a * 1000) / 1000) };
-  return { B, groups: out, tex: texOut, light, tris, skipped, spr };
+  return { B, groups: out, tex: texOut, light, tris, skipped, spr, beams };
 }
 
 const b = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader'] });
@@ -138,7 +153,7 @@ for (const tr of tracks) {
   const modes = tr === 'akiba' ? [['n', true]] : NIGHT_KEY[tr] ? [['d', false], ['n', true]] : [['d', false]];
   const res = {};
   for (const [m, night] of modes) {
-    res[m] = await page.evaluate(async ([fn, tr, key, night, rect, texMax]) => { const S = globalThis.__sw; if (key) S.UI[key] = night; S.loadTrack(tr);
+    res[m] = await page.evaluate(async ([fn, tr, key, night, rect, texMax]) => { const S = globalThis.__sw; if (key) S.UI[key] = night; S.stadiumOn(); S.loadTrack(tr);
       // ad holdings: draw one creative each from the game's built-in set (the game rotates them; the diorama keeps the first)
       S.ADX.t = 0; S.adsUpdate(1); await Promise.all([...S.ADX.tex.values()]); await new Promise((ok) => setTimeout(ok, 50));
       return (0, eval)('(' + fn + ')')({ rect, texMax }); },
@@ -165,6 +180,7 @@ for (const tr of tracks) {
   // groups are hashed with their mode's bounds, so a group shared by day and night (mask 3) has the same bounds in both
   const spr = {}; for (const [m] of modes) { const remap = res[m].remap; spr[m] = res[m].spr.map((o) => Object.assign(o, { map: o.map >= 0 ? remap[o.map] : -1 })); }
   const head = { v: 1, track: tr, bounds: Object.fromEntries(modes.map(([m]) => [m, res[m].B])), light: Object.fromEntries(modes.map(([m]) => [m, res[m].light])), tex: texH, groups: grpH, spr };
+  if (modes.some(([m]) => res[m].beams.length)) head.beams = Object.fromEntries(modes.map(([m]) => [m, res[m].beams]));
   let hj = Buffer.from(JSON.stringify(head)); const hp = (4 - (hj.length % 4)) % 4; if (hp) hj = Buffer.concat([hj, Buffer.from(' '.repeat(hp))]);
   const len = Buffer.alloc(4); len.writeUInt32LE(hj.length, 0);
   fs.writeFileSync(path.join('scenery', tr + '.bin'), Buffer.concat([len, hj, ...blobs]));

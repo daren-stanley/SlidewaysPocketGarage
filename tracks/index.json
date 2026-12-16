@@ -1,5 +1,11 @@
 [
  {
+  "track": "oval",
+  "key": "oval",
+  "title": "Stadium",
+  "night": true
+ },
+ {
   "track": "touge",
   "key": "touge",
   "title": "Mountain Pass",
