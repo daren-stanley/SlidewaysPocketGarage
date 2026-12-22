@@ -24,6 +24,10 @@
   "name": "Fjord Chaperon"
  },
  {
+  "id": "r400",
+  "name": "Gismo R400"
+ },
+ {
   "id": "delta",
   "name": "Lancer d.Integral"
  },
@@ -42,5 +46,9 @@
  {
   "id": "51l80",
   "name": "TwoThree Sil-8T"
+ },
+ {
+  "id": "sylvie",
+  "name": "TwoThree Sylvie"
  }
 ]

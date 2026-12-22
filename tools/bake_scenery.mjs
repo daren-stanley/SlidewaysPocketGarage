@@ -9,13 +9,13 @@ const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT || 'playwright');
 const [SRC, ...want] = process.argv.slice(2);
 const NIGHT_KEY = { oval: 'ovNight', touge: 'tougeNight', forest: 'gfNight', ridge: 'rdgNight', pigeon: 'pgNight', oni: 'oniNight', midlake: 'mlNight', pandora: 'pdNight',
-  cg2_up: 'cgNight', cg2_down: 'cgNight', sakura06: 'skNight', farmer: 'fmNight', cr_up: 'crNight', cr_down: 'crNight', hr_up: 'hrNight', hr_down: 'hrNight' };
+  cg2_up: 'cgNight', cg2_down: 'cgNight', sakura06: 'skNight', farmer: 'fmNight', yokohama3: 'ykNight', cr_up: 'crNight', cr_down: 'crNight', hr_up: 'hrNight', hr_down: 'hrNight' };
 const tracks = want.length ? want : JSON.parse(fs.readFileSync('tracks/index.json', 'utf8')).map((t) => t.track);
 const TEX_MAX = 2048;   // full size: some tracks paint the whole ground and road into one big texture
 
 let html = fs.readFileSync(path.join(SRC, 'game', 'drift-prototype.html'), 'utf8');
 { const i = html.indexOf('function updateCity'), e = html.indexOf('</script>', i), j = html.slice(0, e).lastIndexOf('})();');
-  html = html.slice(0, j) + 'globalThis.__sw = { loadTrack, trackGroup, UI, scene, hemi, sun, adsUpdate, get ADX() { return ADX; }, get STX() { return STX; }, stadiumOn() { ST_ON = true; } };\n' + html.slice(j); }
+  html = html.slice(0, j) + 'globalThis.__sw = { loadTrack, trackGroup, UI, scene, hemi, sun, adsUpdate, get ADX() { return ADX; }, get STX() { return STX; }, get YKS() { return YKS; }, stadiumOn() { ST_ON = true; } };\n' + html.slice(j); }
 
 // runs in the page: export the loaded track's scenery inside the board rectangle
 function exportScene({ rect, texMax }) {
@@ -62,11 +62,14 @@ function exportScene({ rect, texMax }) {
       glows.push({ p: a.toArray().map((q) => Math.round(q * 100) / 100), w: Math.round(w * 100) / 100, h: Math.round(w * 100) / 100, map: texId(m.map), c: new T.Color(c.getX(i), c.getY(i), c.getZ(i)).getHex(), op: m.opacity, add: 1, dt: 1 }); }
     return true;
   }
+  // v1.3 Yokohama Bay: the warehouse roof fades over the car in the game; here it stays off, so its two hairpins show (the walls and the ad stay)
+  const Y = S.YKS, yAd = new Set(Y ? Y.ads.map((q) => q[2]) : []), open = new Set(Y ? Y.roofs.filter((m) => m.material.map && !yAd.has(m)) : []);
   let skipped = { points: 0, sprites: 0, lines: 0 };
   S.trackGroup.traverse((o) => {
     if (o.isPoints) skipped.points++; if (o.isSprite) skipped.sprites++; if (o.isLine) skipped.lines++;
     if (!o.isMesh || o.isSprite || !shown(o) || beamSet.has(o)) return;
     if (X && isGlow(o)) return;
+    if (open.has(o)) return;
     const geo = o.geometry, pa = geo.attributes.position; if (!pa) return;
     if (!geo.attributes.normal) geo.computeVertexNormals();
     const na = geo.attributes.normal, ca = geo.attributes.color, ua = geo.attributes.uv, ix = geo.index ? geo.index.array : null, cnt = ix ? ix.length : pa.count;
@@ -80,10 +83,10 @@ function exportScene({ rect, texMax }) {
         const m = mats[mi]; if (!m || m.visible === false || (m.transparent && m.opacity < 0.02)) continue;
         if (m.isShaderMaterial || m.isRawShaderMaterial || m.isPointsMaterial) continue;
         const [key, s] = sigOf(m); let G = groups.get(key); if (!G) groups.set(key, G = { s, uv: s.map >= 0 || s.an === 'hop', v: [] });
-        const mc = m.color || new T.Color(1, 1, 1), useVC = !!m.vertexColors && ca;
+        const mc = m.color || new T.Color(1, 1, 1), useVC = !!m.vertexColors && ca, cs = ca && ca.normalized ? 1 / (ca.array instanceof Uint8Array || ca.array instanceof Uint8ClampedArray ? 255 : 65535) : 1;   // v1.3 r128 getX() returns the raw byte of a normalised attribute
         if (m.map) { m.map.updateMatrix(); uvM.copy(m.map.matrix); }
         const vert = (k) => { const i = ix ? ix[k] : k; v.fromBufferAttribute(pa, i).applyMatrix4(mW); n.fromBufferAttribute(na, i).applyMatrix3(nM).normalize();
-          let r = mc.r, g = mc.g, b = mc.b; if (useVC) { r *= ca.getX(i); g *= ca.getY(i); b *= ca.getZ(i); } if (ic) { r *= ic.r; g *= ic.g; b *= ic.b; }
+          let r = mc.r, g = mc.g, b = mc.b; if (useVC) { r *= ca.getX(i) * cs; g *= ca.getY(i) * cs; b *= ca.getZ(i) * cs; } if (ic) { r *= ic.r; g *= ic.g; b *= ic.b; }
           let u = 0, w = 0; if (G.uv && ua) { const uu = ua.getX(i), vv = ua.getY(i), e = uvM.elements; u = e[0] * uu + e[3] * vv + e[6]; w = e[1] * uu + e[4] * vv + e[7]; }
           if (s.an === 'hop') { const e = mI.elements, f = e[12] * 7.31; u = (e[12] * 0.35 + e[14] * 1.9) % (Math.PI * 2); w = f - Math.floor(f) >= 0.35 ? 1 : 0; }   // each one's beat, and whether it hops
           return [v.x, v.y, v.z, n.x, n.y, n.z, r, g, b, u, w]; };

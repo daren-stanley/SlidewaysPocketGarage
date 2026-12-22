@@ -100,5 +100,11 @@
   "key": "farmer",
   "title": "Big Farmer",
   "night": true
+ },
+ {
+  "track": "yokohama3",
+  "key": "yokohama3",
+  "title": "Yokohama Bay",
+  "night": true
  }
 ]
