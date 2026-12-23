@@ -436,7 +436,7 @@ function firstXRFrame() {
    become wall segments the car crashes into, like the game's walls; in VR the floor goes on for ever ---------- */
 const Phys = window.Phys; Phys.TRACK.W = 1e7; Phys.TRACK.LIM = 1e7;   // no track: nothing is grass, no corridor walls
 const HP = {};
-function setHandling() { for (const k in HP) delete HP[k]; Object.assign(HP, Phys.DEFAULTS, handlingOf(CAR)); Phys.setCarSize(CAR.spec.length, CAR.spec.width); }
+function setHandling() { for (const k in HP) delete HP[k]; Object.assign(HP, Phys.DEFAULTS, handlingOf(CAR)); Phys.setCarSize(CAR.spec.length, CAR.spec.width, CAR.spec.wheelbase); }
 setHandling();
 const STEP = 1 / 120;
 const rc = { on: false, c: null, inp: { steer: 0, throttle: 0, brake: 0, handbrake: false, reverse: false, rookie: false }, o: new THREE.Vector3(), S: 1, acc: 0, revT: 0,

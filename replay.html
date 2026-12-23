@@ -518,6 +518,7 @@ function runLook(r) {
     : { style: S.rimStyle || DEFAULT_WHEEL, inches: clampI((D.handling || {}).wheelSize || S.wheelSize, 13, 20, 17), col: Number.isInteger(L.rim) ? L.rim : S.wheel };
   out.kit = !!(D.kit && Array.isArray(L.kit) && L.kit.indexOf(D.kit.part) >= 0);
   out.spc = pr(L.spc, 0, 100); out.cmb = pr(L.cmb, -8, 4);
+  if (L.plain) out.plain = true;   // v1.4: saved with nothing on it (no factory stripes)
   if (L.lv && typeof L.lv === 'object') out.lv = L.lv;   // v1.1 (game v10.3) the driver's saved stripes and decals
   return out;
 }
@@ -943,7 +944,8 @@ SPOTS.forEach((S, k) => {
   const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthTest: false, transparent: true, sizeAttenuation: false }));
   s.position.copy(S.pos); s.renderOrder = 40; s.userData.spot = k; pins.add(s);
 });
-for (const P of racers) { P.car.root.updateMatrixWorld(true); const b = new THREE.Box3().setFromObject(P.car.root), y0 = P.car.root.getWorldPosition(new THREE.Vector3()).y;
+for (const P of racers) { P.car.root.updateWorldMatrix(true, true);   // v1.4: parents too, or the first car is measured before the board is scaled (its roof cam sat 280 m up)
+  const b = new THREE.Box3().setFromObject(P.car.root), y0 = P.car.root.getWorldPosition(new THREE.Vector3()).y;
   P.roofH = Math.max(1, (b.max.y - y0) / place.k); }
 const view = { mode: 'board', spot: 0, car: 0, yaw: 0, pitch: 0, look: { on: false } };
 // modes: board (the diorama), spot (standing at a corner), follow (drone camera circling a car), roof (on a car's roof)
