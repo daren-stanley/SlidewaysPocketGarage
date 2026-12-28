@@ -12,6 +12,10 @@ A Slideways spin-off for Meta Quest (WebXR, runs in the Quest browser).
 - **Desk driving (v0.9, MR):** RC Drive starts from where the car stands if it's within reach, so a car put on a desk drives on the desk. The desk's edge (its plane or furniture volume from the space setup) and anything standing on it are walls, so it stays on; B puts it back where the drive started. Without a space setup it can drive off the edge.
 - **Decals on black trim (v1.2, game v10.31):** decals show on the black trim as well as the paint, and the 走り屋 decal draws (it was blank before).
 - **Liveries (v1.1, game v10.3):** your garage cars and every driver in board, Daily and Pursuit replays wear their saved stripes and decals (`players.garage.lv`, the `diorama` reply's `look.lv`), drawn by the game's own paint shader and decal art (`lib/livery.js`; `lib/livery_art.js` is copied from the game: run `python3 -I tools/sync_livery.py /path/to/Slideways` after any decal or shader change there).
+- **Synced with game v13.0 (v1.5, 28 Dec 2026):** arches + skirts, sports and race exhausts (pipes and their own engine voices), neon and the driver's code on the plates, in the garage and on every driver's car in the replays; spacers to 180 mm; new stickers (Exhaust Ted, Slideways, Funny Honey, Koi Carp, Spaced Out, Pythagoras, Glow Big or Glow Home); real rev limits; every track's scenery baked again (new Mountain Pass and Akihabara, Pigeon Corner without the tyre walls).
+- **🎬 Movie mode (v1.5):** hides everything but the picture for recording clips: buttons, name tags, boards, BUSTED!, pins, wrist panel, pointers. Pick your view, speed and Display lines first. Phone / PC: 🎬 Movie, then drag and pinch still work and a tap (or Esc) brings it all back; the RC pads still work, unseen. Headset: MOVIE on the wrist panel; to finish, point at your left wrist and press. In replays the grip still moves the board, the thumbstick scrubs, A/X and B/Y play and rewind. `lib/movie.js`. The button is hidden when the page is open inside the game (`pg` class on `#bMovie`): take the class off to give it to players.
+- **Lamp glows (v1.5):** headlights and tail lights no longer show through scenery (`lampDepth` in `lib/car.js`).
+- **ⓘ Credits (v1.5):** the licence credits are in a pop-up behind a button on both pages (`lib/credits.js`, from the game's own Credits list).
 - **Synced with game v11.82 (v1.4):** every car's current body (new Prancer), colours and handling, the police car (+1 top speed and acceleration in catches driven since v11.82), all company stickers and their logo-only versions, the Hachi-Raku's factory stripes, the game's current driving physics in RC Drive, and every track’s scenery baked again. Fixed: the roof cam of the first car showed an empty sky.
 - **Yokohama Bay and the Gismo R400 (v1.3, game v11.7):** the port baked for 3D replays, day and dusk (`tracks/yokohama3.json`, `scenery/yokohama3.bin`; the warehouse roof is left off so its hairpins show), and the R400 and the TwoThree Sylvie in the garage and replays.
 - **Big Farmer and the Lancer d.Integral (v1.0, game v10.0):** the farm track baked for 3D replays (day and pre-dawn night: `tracks/farmer.json`, `scenery/farmer.bin`), and the d.Integral in the garage and replays (`cars/delta.json`).
@@ -66,19 +70,23 @@ Real Slideways runs on a model-railway-style board, re-driven from their recordi
 - **Runs (live):** the game's `diorama` Edge Function (Slideways repo, `supabase/functions/diorama`) re-drives each run with the server kernel (`dioramaOf` in `_shared/check.js`) and caches it per run. The page works out heights from each frame's distance along the lap.
 - **Runs (offline demo):** `node tools/bake_runs.mjs /path/to/Slideways runs.json replays/touge.json` (same re-drive; build the kernel first with `python3 -I tools/server/build_kernel.py` in the game repo). `runs.json` holds the recordings and `car_tunes` params; keep it out of the repo.
 
+## After a game release
+Run these with the Slideways repo next to this one, then check both pages:
+
+    python3 -I tools/sync_cars.py /path/to/Slideways all && python3 -I tools/sync_cars.py /path/to/Slideways police
+    python3 -I tools/sync_livery.py /path/to/Slideways     # paint shader and stickers
+    python3 -I tools/sync_parts.py /path/to/Slideways      # lib/parts.js (arches, exhausts, neon, plates), lib/sfx.js, lib/credits.js
+
+and the two bakes above for tracks that changed. The baker switches off the game's `gfxCut` and `groundLight` (it stops if either is renamed) and turns
+lamp light painted by shader (`poolUv` / `poolMap`) back into sheets of light.
+
 ## Car data
 Cars come from the Slideways game repo (`daren-stanley/Slideways`), copied by:
 
     python3 -I tools/sync_cars.py /path/to/Slideways all          # every car in the game (or name some)
 
 ## Credits
-Hachi-Raku model: simplified from "Toyota Corolla AE86 Trueno" by Lexyc16, CC BY 4.0.
-AR32-GTR model: simplified from "Low poly Nissan Skyline GT-R VIII (R32)" by W1ZZERZ, CC BY 4.0.
-Sil-8T model: simplified from "Nissan Sil80 (NIGHTRIDE.pl)" by Kr8ndall, CC BY 4.0.
-Dazzaspeed X7: "Mazda RX7 Stylised" by SheldonJ99 · X5: "TOON Japan : Mazda MX5 Miata" by LePoint_BAT · Breezy Bunny: "Subaru-BRZ" by Sxi.Sai · Fjord Chaperon: "1973 Ford Escort RS1600" by supercarmodels · Mitsibashi Prancer: "TOON Japan : Mitsubishi Lancer Evolution 6" by LePoint_BAT · Bavarian EM140: "2018 BMW M140i" by Ddiaz Design · Chevrolay Curvette: "Corvette C6 zr1" by Black Snow. All CC BY 4.0, simplified for Slideways.
-Gismo R400: Slideways' own model, generated by AI (Tencent Hy3D) from photos of a toy car, then cleaned up · TwoThree Sylvie: "TOON Japan : Nissan Silvia S13" by LePoint_BAT, CC BY 4.0, simplified for Slideways.
-Police interceptor: "2001 Toyota Crown Comfort [S10]" by Kucing Garage, CC BY 4.0, adapted for Slideways.
-Gearshift bang: "Hit someting" by freesound_community (Pixabay), Pixabay Content License.
+In `lib/credits.js`, shown by the ⓘ Credits button.
 
 ## Status and to-do
 - v0.2 replay diorama: proof of concept passed on the Quest (29 Nov 2026). Table size 1:180 and the wrist panel are right as they are.
@@ -91,7 +99,7 @@ Gearshift bang: "Hit someting" by freesound_community (Pixabay), Pixabay Content
 - v0.55 (30 Nov 2026): Views pins now show on the board (they were drawn 180 times too small).
 - v0.56 (30 Nov 2026): pinch zoom at the corner spots and on the roof; tapping a car now follows it like a drone, tapping it again goes to its roof, tapping the scenery goes back to the diorama; Diorama / Follow / Roof buttons; names in the Display box pick the car.
 - v0.6 (30 Nov 2026): in-game mode for Slideways (game v8.5): `replay.html?embed=1&key=..&measure=..&scope=board|daily[&day=..]` opens full screen inside the game's leaderboards; no VR or page links, a Close button that hands back to the game, the track found from the board key, and the game's own sign-in (it hands over a short-lived access token by postMessage, never its refresh token). This page is the one and only theatre: changes here reach the game straight away. A new track shows its 3D button in the game once it is baked into `tracks/index.json`.
-- `lib/sfx.js` is a copy of the game's `src/game/04_sound.js`: re-copy it when the game's sound changes.
+- `lib/sfx.js` is written by `tools/sync_parts.py` from the game's sound files.
 - v0.7 (1 Dec 2026): Pursuit replays (game v8.71 server: `diorama` action `pursuits`, scope `pursuit`), the police interceptor (`cars/police.json`, `sync_cars.py police`), the in-VR replay picker (the page now builds each replay in `load()` and swaps it in place; `lib/catalog.js` holds the lists for both pages), and Loop (on by default, remembered).
 - v0.8 (1 Dec 2026): replay Lights and Siren switches; Pursuit fix: BUSTED! over the caught car (it was over the police car) and the chase stops at the catch (the target used to drive on). Garage RC Drive with the game's physics (`lib/phys.js`, a copy of the game's `src/phys.js` plus `setWalls` for the room's walls) and sound, VR endless floor, MR room walls; car JSONs now carry the built-in `handling` (`sync_cars.py`).
 - v0.81: fix: every trigger/grip press failed in v0.8 (a local variable shadowed the drive state). v0.85 (2 Dec 2026): car picker, cones, right grip brakes (hold to reverse), left trigger handbrake.
@@ -101,3 +109,4 @@ Gearshift bang: "Hit someting" by freesound_community (Pixabay), Pixabay Content
 - `lib/phys.js` is a copy of the game's `src/phys.js` with one addition (search `XW`): re-copy it when the game's physics changes and re-apply that.
 - v1.2 (16 Dec 2026): Stadium day and night in the replays; decals on black trim and the 走り屋 decal fixed.
 - v1.3 (22 Dec 2026): Yokohama Bay, the R400 and the Sylvie. `bake_scenery.mjs` now reads byte (normalised) vertex colours, which came out white.
+- v1.5 (28 Dec 2026): game v13.0 parts, stickers, sounds and scenery; movie mode; credits pop-up; lamps hidden behind scenery.

@@ -53,7 +53,6 @@
 <body>
 <div id="hud"><div><h1>REPLAY <span>DIORAMA</span></h1><p id="msg">Loading…</p></div><div id="side"><div id="board"></div><div id="disp" hidden></div></div></div>
 <div id="ctl">
-  <div id="credit" style="font-size:10px;opacity:.45;text-align:center"></div>
   <div id="slide"><span id="tNow">0.00</span><input id="tRange" type="range" min="0" max="1000" value="0" step="1"><span id="tEnd"></span></div>
   <div id="row">
     <button id="bMR" class="xr" hidden>Enter MR</button>
@@ -74,8 +73,10 @@
     <button id="bSiren" hidden title="Police lights and siren">🚨 Siren</button>
     <button id="bSnow" hidden title="Falling snow over the board">❄ Snow</button>
     <button id="bLoop" class="on" title="Start again when everyone has finished">🔁 Loop</button>
+    <button id="bMovie" class="pg" aria-label="Movie mode: hide everything but the picture">🎬 Movie</button>
     <a href="replays.html" class="pg">Replays</a>
     <a href="index.html" class="pg">Garage</a>
+    <button id="bCred" aria-label="Credits">ⓘ Credits</button>
   </div>
 </div>
 <script>
@@ -95,8 +96,10 @@ import { DEFAULT_WHEEL } from './lib/wheels.js';
 import { makeSfx, gearTops, BANG_B64 } from './lib/sfx.js';
 import { loadScenery } from './lib/scenery.js';
 import { createSnowfall } from './lib/snowfall.js';
+import { openCredits } from './lib/credits.js';
+import { makeMovie } from './lib/movie.js';
 
-const VERSION = 'v0.8';
+const VERSION = 'v1.5';
 // v0.6 in-game mode (?embed=1): Slideways opens this page full screen in an iframe; no VR, a close button, sign-in handed over by the game
 const EMBED = new URLSearchParams(location.search).get('embed') === '1' && window.parent !== window;
 if (EMBED) document.body.classList.add('embed');
@@ -133,6 +136,11 @@ function resetLook() {   // the default lights and background; a replay's track 
 }
 const st = { xr: null, needsStart: false, surfaceY: 0.74, held: null, scrubbing: null };
 function setMsg(t) { $('msg').textContent = t; }
+// v1.5 movie mode: no tags, boards, pins, panel, pointers or page buttons until you tap (or press at your left wrist in the headset)
+const MV = makeMovie(renderer.domElement, () => { if (CUR) CUR.movie(); });
+$('bMovie').onclick = () => MV.set(true);
+$('bCred').onclick = openCredits;
+const wristInp = () => inputs.find((x) => x.src && x.src.handedness === 'left') || inputs.find((x) => x.src);   // the hand that wears the panel
 const inputs = [], cmf = new XRControllerModelFactory(), hmf = new XRHandModelFactory();
 const reticleGeo = new THREE.RingGeometry(0.02, 0.028, 32).rotateX(-Math.PI / 2);
 for (let i = 0; i < 2; i++) {
@@ -178,7 +186,7 @@ async function startXR(kind) {
     st.xr = kind; st.needsStart = true; scene.background = kind === 'mr' ? null : BG; room.visible = kind === 'vr'; table.visible = kind === 'vr';
     inputs.forEach((inp) => { inp.cmodel.visible = kind === 'vr'; inp.hmodel.visible = kind === 'vr'; });
     if (CUR) CUR.xrStart(kind);
-    s.addEventListener('end', () => { st.xr = null; PK.open = false; kmesh.visible = false; scene.background = BG; room.visible = true; table.visible = false; inputs.forEach((x) => x.reticle.visible = false); if (CUR) CUR.xrEnd(); });
+    s.addEventListener('end', () => { st.xr = null; MV.set(false); PK.open = false; kmesh.visible = false; scene.background = BG; room.visible = true; table.visible = false; inputs.forEach((x) => x.reticle.visible = false); if (CUR) CUR.xrEnd(); });
     inputs.forEach(requestHitTest);
   } catch (e) { setMsg('Could not start ' + kind.toUpperCase() + ': ' + e.message); }
 }
@@ -287,6 +295,7 @@ async function go(q) {
 window.__go = go; window.__PK = PK; window.__kc = kc;   // test hooks
 renderer.setAnimationLoop((now, frame) => {
   pickerFrame(frame);
+  if (frame) inputs.forEach((x) => { x.line.visible = !MV.on; x.cmodel.visible = x.hmodel.visible = st.xr === 'vr' && !MV.on; });
   if (CUR) CUR.frame(now, frame); else renderer.render(scene, camera);
 });
 addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
@@ -350,7 +359,6 @@ for (const r of R.runs) {
 }
 const modelOf = (r) => PU && r.role === 'police' ? 'police' : r.car;   // a police car drives the target's car and handling, drawn as the interceptor
 const CARS = {}; for (const r of R.runs) for (const id of [r.car, modelOf(r)]) if (!CARS[id]) CARS[id] = await loadCar(id);
-$('credit').textContent = 'Models: ' + Object.values(CARS).map((c) => c.credit).filter(Boolean).join(' · ');
 
 /* ---------- the diorama (built in game metres, then scaled) ---------- */
 const dio = new THREE.Group(); scene.add(dio);           // placed and scaled as a whole
@@ -510,14 +518,16 @@ function makeSiren(c, dest) {
 // spacers / camber / kit) and run.coil. Older replies have no look: stock wheels in the car's colour
 const clampI = (v, lo, hi, d) => { v = Math.round(+v); return isNaN(v) ? d : Math.max(lo, Math.min(hi, v)); };
 function runLook(r) {
-  const D = CARS[r.car], S = D.spec, L = r.look || {}, out = {}, pr = (m, lo, hi) => Array.isArray(m) ? [clampI(m[0], lo, hi, 0), clampI(m[1], lo, hi, 0)] : [0, 0];
+  const D = CARS[r.car], S = D.spec, L = r.look || {}, out = { plate: r.name },   // v1.5 the driver's code on the plates
+    pr = (m, lo, hi) => Array.isArray(m) ? [clampI(m[0], lo, hi, 0), clampI(m[1], lo, hi, 0)] : [0, 0];
   if (Array.isArray(r.coil)) out.coil = [clampI(r.coil[0], -60, 30, 0), clampI(r.coil[1], -60, 30, 0), clampI(r.coil[2], 0, 10, 0)];
   if (!r.look) return out;
   const w = L.wheel && typeof L.wheel.style === 'string' ? L.wheel : null;
   out.wheel = w ? { style: w.style, inches: clampI(w.size, 13, 20, 17), col: Number.isInteger(w.col) ? w.col : S.wheel, item: true }
     : { style: S.rimStyle || DEFAULT_WHEEL, inches: clampI((D.handling || {}).wheelSize || S.wheelSize, 13, 20, 17), col: Number.isInteger(L.rim) ? L.rim : S.wheel };
   out.kit = !!(D.kit && Array.isArray(L.kit) && L.kit.indexOf(D.kit.part) >= 0);
-  out.spc = pr(L.spc, 0, 100); out.cmb = pr(L.cmb, -8, 4);
+  out.spc = pr(L.spc, 0, 180); out.cmb = pr(L.cmb, -8, 4);
+  if (L.arch === 'a' || L.arch === 'b') out.arch = L.arch; if (L.exh === 1 || L.exh === 2) out.exh = L.exh; if (Array.isArray(L.neon)) out.neon = L.neon;   // v1.5 (game v13.0)
   if (L.plain) out.plain = true;   // v1.4: saved with nothing on it (no factory stripes)
   if (L.lv && typeof L.lv === 'object') out.lv = L.lv;   // v1.1 (game v10.3) the driver's saved stripes and decals
   return out;
@@ -584,6 +594,7 @@ function sfxFor(P) {
   const c = AU.ctx, S = P.r.snd || SND0;
   if (P.sfx) P.sfx.stop();
   P.sfx = makeSfx(c, P.pan, { note: S.note, tops: gearTops(S), redline: S.revLimit, vol: 0, bangsOn: !!S.bangs, bangs: AU.bang ? { up: AU.bang } : null, t0: c.currentTime });
+  if (!P.pol && P.r.look && P.r.look.exh) P.sfx.setRace(P.r.car, P.r.look.exh);   // v1.5 the driver's exhaust
 }
 function audioInit() { audioG(); }
 function audioAttach(re) {   // v0.7: this replay's cars on the shared audio context (re: rebuild after the gearshift bang loads)
@@ -693,7 +704,7 @@ function poseCars(dt) {
       P.chasing = on && pb.t < Math.min(P.r.lapT, ENDT);
     }
     if (BUST && P === TGT) {   // BUSTED! over the car that was caught, from the catch to the end
-      const bt = pb.t - ENDT; BUST.visible = P.d.show && bt >= 0;
+      const bt = pb.t - ENDT; BUST.visible = P.d.show && bt >= 0 && !MV.on;
       if (BUST.visible) { const k = bt < 0.25 ? 0.6 + bt * 1.6 : 1, w = P.tag.scale.x * 1.5 * k; BUST.scale.set(w, w * 160 / 512, 1); BUST.position.set(x, y + 0.18 + tagLift * 1.9, z); }
     }
     P.t = pb.t;
@@ -758,15 +769,16 @@ function panelSize() {   // the panel grows upwards from the wrist when the grid
 panelSize();
 // v0.7: rows of four; ids: 0 rewind, 1 play, 2 speed, 3 size, 4 display, 5 loop, 6 replays (the picker), 8 exit (7 sound, 9 slider);
 // v0.8 third row: 10 headlights, 11 lights & siren (Pursuit only); v0.99 12 snow (snowy boards only)
-const ROWS = [[0, 1, 2, 3], [4, 5, 6, 8], [10].concat(PU ? [11] : [], SNOWY ? [12] : [])], BY = [58, 128, 198], BH = 62, BW = 150, BS = 156;
+const ROWS = [[0, 1, 2, 3], [4, 5, 6, 8], [10].concat(PU ? [11] : [], SNOWY ? [12] : [], [13])], BY = [58, 128, 198], BH = 62, BW = 150, BS = 156;
 const BTN = (id) => [pb.dir < 0 && pb.playing ? '⏩ FORWARD' : '⏪ REWIND', pb.playing && pb.dir > 0 ? '❚❚ PAUSE' : '▶ PLAY', SPEEDS[pb.speedIdx] + '× SPEED', SIZES[place.sizeIdx].label + ' SIZE',
-  '▦ DISPLAY', LOOP ? '🔁 LOOP ON' : '🔁 LOOP OFF', '☰ REPLAYS', '', 'EXIT', '', LIGHTS ? '💡 LIGHTS ON' : '💡 LIGHTS OFF', LB ? '🚨 SIREN ON' : '🚨 SIREN OFF', SNOW_ON ? '❄ SNOW ON' : '❄ SNOW OFF'][id];
+  '▦ DISPLAY', LOOP ? '🔁 LOOP ON' : '🔁 LOOP OFF', '☰ REPLAYS', '', 'EXIT', '', LIGHTS ? '💡 LIGHTS ON' : '💡 LIGHTS OFF', LB ? '🚨 SIREN ON' : '🚨 SIREN OFF', SNOW_ON ? '❄ SNOW ON' : '❄ SNOW OFF', '🎬 MOVIE'][id];
 const SL = { x: 24, y: 296, w: PW - 48, h: 44 }, SND_X = 330, SND_W = 140;
 let panelHover = -1;
 const shortName = (t, n) => t.length > n ? t.slice(0, n - 1) + '…' : t;
 function drawPanel() {
   const g = pc.getContext('2d'); g.clearRect(0, 0, PW, PHMAX);
   g.fillStyle = 'rgba(16,19,28,.9)'; g.beginPath(); g.roundRect(0, 0, PW, PH, 24); g.fill();
+  if (MV.on) { g.fillStyle = '#f3f1ea'; g.font = '800 30px system-ui'; g.textAlign = 'center'; g.fillText('🎬 MOVIE', PW / 2, 150); g.font = '600 24px system-ui'; g.fillText('To finish: point here, at your left wrist, and press', PW / 2, 206); g.textAlign = 'left'; ptex.needsUpdate = true; return; }
   g.fillStyle = '#e8402f'; g.font = 'italic 900 26px system-ui'; let ttl = 'REPLAY · ' + R.title.split('·')[0].trim().toUpperCase(); while (g.measureText(ttl).width > SND_X - 30) ttl = ttl.slice(0, -2) + '…'; g.fillText(ttl, 20, 38);
   g.fillStyle = '#f3f1ea'; g.font = '800 28px ui-monospace, monospace'; g.textAlign = 'right'; g.fillText(fmt(pb.t), PW - 20, 38); g.textAlign = 'center';
   g.fillStyle = panelHover === 7 ? '#e8402f' : AU.on ? '#2b3142' : '#4a2228'; g.beginPath(); g.roundRect(SND_X, 10, SND_W, 38, 19); g.fill();
@@ -816,7 +828,7 @@ function panelHit(uv) {
 function sliderT(uv) { const x = uv.x * PW; return T0 + (T1 - T0) * Math.max(0, Math.min(1, (x - SL.x - 22) / (SL.w - 44))); }
 // display: apply a replay's switches to what the diorama shows
 function applyDisp(P) {
-  const sh = P.d.show; P.car.root.visible = sh; P.tag.visible = sh && !(view.mode === 'roof' && P.i === view.car); P.line.visible = sh && P.d.lines; markU.uHid.value[P.i] = sh ? 0 : 1;
+  const sh = P.d.show; P.car.root.visible = sh; P.tag.visible = sh && !MV.on && !(view.mode === 'roof' && P.i === view.car); P.line.visible = sh && P.d.lines; markU.uHid.value[P.i] = sh ? 0 : 1;
   if (P.d.delta) P.dl = deltaOf(P); P.tkey = '';   // redraw the tag next frame
 }
 function toggleDisp(r, c) {
@@ -825,6 +837,7 @@ function toggleDisp(r, c) {
   racers.forEach(applyDisp); if (key === 'show') chaseEnd(); drawPanel(); drawDispHTML();
 }
 function pressBtn(i) {
+  if (i === 13) return MV.set(true, true);
   if (i >= 100) return toggleDisp(Math.floor((i - 100) / 10), i % 10);
   if (i === 0) { if (pb.dir < 0 && pb.playing) { pb.dir = 1; } else { pb.dir = -1; pb.playing = true; } }
   else if (i === 1) { if (pb.playing && pb.dir > 0) pb.playing = false; else { pb.playing = true; pb.dir = 1; if (pb.t >= T1 - 0.01) pb.t = T0; } }
@@ -852,6 +865,7 @@ const baseBox = () => { const b = new THREE.Box3(); const hx = SX * place.k / 2 
 function nearBase(p) { const l = dio.worldToLocal(p.clone()).multiplyScalar(place.k); return baseBox().containsPoint(l); }
 function onPress(inp, squeeze) {
   const rc = aim(inp); audioInit();
+  if (MV.on && !squeeze) { if (inp !== wristInp() && rc.intersectObject(pmesh)[0]) MV.set(false); return; }   // movie mode: only the grip still moves the board
   if (!squeeze && pmesh.visible) { const h = rc.intersectObject(pmesh)[0]; if (h) { const k = panelHit(h.uv); if (k === 9) { st.scrubbing = inp; pb.scrub = true; pb.t = sliderT(h.uv); } else if (k >= 0) pressBtn(k); return; } }
   const p = holdPoint(inp);
   if (p && nearBase(p)) { st.held = inp; inp.p0 = p.clone(); inp.d0 = dio.position.clone(); inp.yaw0 = dio.rotation.y; inp.a0 = handYaw(inp); return; }
@@ -978,7 +992,7 @@ function exitView() {
   room.visible = true; camera.near = 0.01; camera.far = 100; setFov(50);
   showTags(); previewPose(); sizePins(); pins.visible = viewsOn; syncView();
 }
-function showTags() { racers.forEach((P) => P.tag.visible = P.d.show && !(view.mode === 'roof' && P.i === view.car)); }
+function showTags() { racers.forEach((P) => P.tag.visible = P.d.show && !MV.on && !(view.mode === 'roof' && P.i === view.car)); }
 const _cp = new THREE.Vector3();
 function viewCam() {   // each frame away from the board
   const C = racers[view.car].car;
@@ -1021,7 +1035,8 @@ $('bNext').onclick = () => view.mode === 'spot' ? goSpot(view.spot + 1) : view.m
     L.x = e.clientX; L.y = e.clientY; });
   const up = (e) => { pts.delete(e.pointerId); if (pts.size < 2) pinch = null; };
   on(cv, 'pointercancel', (e) => { up(e); L.on = false; });
-  on(cv, 'pointerup', (e) => { up(e); if (!L.on || e.pointerId !== L.id) return; L.on = false;
+  on(cv, 'pointerup', (e) => { up(e); if (!L.on || e.pointerId !== L.id) return; L.on = false; if (MV.on) return;   // the tap that ends movie mode
+   
     if (L.multi || Math.hypot(e.clientX - L.x0, e.clientY - L.y0) > 8 || performance.now() - L.t0 > 450 || renderer.xr.isPresenting) return;
     ndc.set(e.clientX / innerWidth * 2 - 1, -e.clientY / innerHeight * 2 + 1); pick.setFromCamera(ndc, camera);
     if (pins.visible) { const h = pick.intersectObjects(pins.children, false)[0]; if (h) return goSpot(h.object.userData.spot); }
@@ -1038,14 +1053,14 @@ let boardT = 0;
 const frameFn = (now, frame) => {
   const dt = Math.min(0.05, clock.getDelta());
   if (frame && st.needsStart) { st.needsStart = false; firstXRFrame(); }
-  pmesh.visible = !!st.xr && !PK.open;
+  pmesh.visible = !!st.xr && !PK.open && (!MV.on || MV.fresh());
   let stick = 0;
   if (frame) {
     const ref = renderer.xr.getReferenceSpace();
     for (const inp of inputs) {
       inp.hit = null;
       if (inp.hts) { const r = frame.getHitTestResults(inp.hts)[0], pose = r && r.getPose(ref); if (pose) inp.hit = new THREE.Matrix4().fromArray(pose.transform.matrix); }
-      inp.reticle.visible = !!inp.hit && !st.held && !st.placed; if (inp.hit) inp.reticle.matrix.copy(inp.hit);
+      inp.reticle.visible = !!inp.hit && !st.held && !st.placed && !MV.on; if (inp.hit) inp.reticle.matrix.copy(inp.hit);
       const gp = inp.src && inp.src.gamepad;
       if (gp) {
         const ax = gp.axes[2] || 0; if (Math.abs(ax) > 0.2) stick = ax;   // thumbstick left/right: scrub
@@ -1134,11 +1149,12 @@ on($('disp'), 'click', (e) => { const b = e.target.closest('button'); if (!b) re
 camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
 syncButtons(); drawPanel(); drawDispHTML(); updateBoards();
 syncView();
-window.RP = { snow, chaseEnd, get ENDT() { return ENDT; }, get T1() { return T1; }, TGT, BUST, sceneKids: () => scene.children.length, goFollow, SPOTS, view, goSpot, goRoof, exitView, pins, pb, racers, dio, place, setSize, pressBtn, T0, camera, orbit, AU, markU, DISP, drawPanel, pc, pmesh, panelHit };   // test hook
+window.RP = { snow, MV, tower, chaseEnd, get ENDT() { return ENDT; }, get T1() { return T1; }, TGT, BUST, sceneKids: () => scene.children.length, goFollow, SPOTS, view, goSpot, goRoof, exitView, pins, pb, racers, dio, place, setSize, pressBtn, T0, camera, orbit, AU, markU, DISP, drawPanel, pc, pmesh, panelHit };   // test hook
 if (st.xr) { scene.background = st.xr === 'mr' ? null : BG; room.visible = st.xr === 'vr'; pins.visible = false; }
 audioAttach();
 return {
   frame: frameFn, onPress, pmesh,
+  movie() { showTags(); tower.visible = towerPost.visible = !MV.on; pins.visible = viewsOn && view.mode === 'board' && !MV.on && !st.xr; drawPanel(); },
   selectEnd(inp) { if (st.scrubbing === inp) { st.scrubbing = null; pb.scrub = false; } },
   beforeXR() { exitView(); },
   xrStart() { pins.visible = false; },

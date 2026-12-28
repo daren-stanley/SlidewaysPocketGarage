@@ -33,7 +33,6 @@
   #signCard button { font: 700 14px system-ui, sans-serif; padding: 10px 14px; border-radius: 9px; border: 0; background: #262b3a; color: #f3f1ea; margin-right: 6px; }
   #signCard button.red { background: #e8402f; }
   #signMsg { font-size: 12px; color: #ffb3a8; min-height: 1em; margin-top: 8px; }
-  #credit { position: fixed; left: 0; right: 0; bottom: 70px; font-size: 10px; opacity: .45; text-align: center; padding: 0 12px; }
 </style>
 <div id="pads" hidden><div><button data-k="left">◀</button><button data-k="right">▶</button></div><div><button class="brk" data-k="brake">BRK</button><button data-k="hand">HB</button><button class="gas" data-k="gas">GAS</button></div></div>
 <script src="lib/phys.js"></script>
@@ -44,7 +43,6 @@
 </head>
 <body>
 <div id="hud"><h1>SLIDEWAYS <span>POCKET GARAGE</span></h1><p id="msg">Loading…</p></div>
-<div id="credit"></div>
 <button id="acct">Sign in</button>
 <div id="signCard" hidden>
   <b id="signT">Your Slideways garage</b>
@@ -64,7 +62,9 @@
   <select id="carSel" title="Car"></select>
   <button id="bCones">Cones</button>
   <button id="bClear" hidden>Clear cones &amp; marks</button>
+  <button id="bMovie" aria-label="Movie mode: hide everything but the picture">🎬 Movie</button>
   <a id="bReplay" href="replays.html">Replays</a>
+  <button id="bCred">ⓘ Credits</button>
 </div>
 <script type="module">
 import * as THREE from 'three';
@@ -75,8 +75,10 @@ import { loadCar, buildCar, toonMat } from './lib/car.js';
 import { makeSfx, gearTops, BANG_B64 } from './lib/sfx.js';
 import { signedIn, signIn, signOut, readCall, restGet } from './lib/online.js';
 import { DEFAULT_WHEEL } from './lib/wheels.js';
+import { openCredits } from './lib/credits.js';
+import { makeMovie } from './lib/movie.js';
 
-const VERSION = 'v0.97';
+const VERSION = 'v1.5';
 const TOY = 1 / 18;                       // classic diecast scale
 const MINI = 1 / 64;                      // v0.9 MR desk play: the small diecast scale
 const PAINTS = [0xf3f1ea, 0xc8102e, 0x1f4fa8, 0x111318, 0xf2c200, 0x2e7d4f, 0xe86a1c, 0x8a8f98];
@@ -133,14 +135,18 @@ async function garageLoad() {
 const carList = () => GAR.owned ? CAR_LIST.filter((c) => c.id === 'truena' || GAR.owned.indexOf(c.id) >= 0) : CAR_LIST;   // the Hachi-Raku is everyone's starter
 const handlingOf = (D) => Object.assign({}, D.handling || {}, GAR.owned && GAR.tunes[D.id] || {});   // the live version, as players drive it
 const clampI = (v, lo, hi, d) => { v = Math.round(+v); return isNaN(v) ? d : Math.max(lo, Math.min(hi, v)); };
+const NEON_COLS = [0xffffff, 0x16cfff, 0x28ff5a, 0xff2e88, 0x9b3dff, 0xff2a1a];   // the game's six fixed neon colours (02f_neon.js)
 function lookOf(D) {   // { paint, look } for buildCar: your set-up for this car (as the game's wheelSpec / spcOf / cmbOf / bodyModel)
   const g = GAR.owned && GAR.setup; if (!g) return { paint: null, look: {} };
   const id = D.id, S = D.spec, own = (p) => GAR.parts.indexOf(p) >= 0, fid = g.fit && g.fit[id], w = fid && (g.wheels || []).find((x) => x.id === fid);
   const rim = g.rims && Number.isInteger(g.rims[id]) ? g.rims[id] : S.wheel;
   const wheel = w ? { style: w.style, inches: w.size, col: w.col, item: true } : { style: S.rimStyle || DEFAULT_WHEEL, inches: clampI(handlingOf(D).wheelSize || S.wheelSize, 13, 20, 17), col: rim };
   const pr = (m, lo, hi) => m && Array.isArray(m[id]) ? [clampI(m[id][0], lo, hi, 0), clampI(m[id][1], lo, hi, 0)] : [0, 0];
+  // v1.5 (game v13.0) arches, exhaust and neon you own, as the game's archOf / exOf / neonOf, and your code on the plates
+  const kit = !!(D.kit && own(D.kit.part) && g.body && g.body[id] === 'kit'), ar = g.arch && g.arch[id], ex = g.exh && g.exh[id], ne = g.neon && Array.isArray(g.neon[id]) && g.neon[id][1] > 0 ? g.neon[id] : null, nc = ne ? NEON_COLS.indexOf(ne[0]) : -1;
   return { paint: g.paints && Number.isInteger(g.paints[id]) ? g.paints[id] : null,
-    look: { wheel, kit: !!(D.kit && own(D.kit.part) && g.body && g.body[id] === 'kit'), spc: own('spacers') ? pr(g.spc, 0, 100) : [0, 0], cmb: own('camber') ? pr(g.cmb, -8, 4) : [0, 0],
+    look: { wheel, kit, plate: GAR.name || '', arch: !kit && (ar === 'a' || ar === 'b') && own('ar_' + ar + '_' + id) ? ar : undefined,
+      exh: ex === 1 && own('ex_' + id) ? 1 : ex === 2 && own('es_' + id) ? 2 : 0, neon: ne && own('na_' + id) ? ne : nc >= 0 && own('ne_' + id + '_' + nc) ? [ne[0], 100] : undefined, spc: own('spacers') ? pr(g.spc, 0, 180) : [0, 0], cmb: own('camber') ? pr(g.cmb, -8, 4) : [0, 0],
       coil: own('coilovers') && g.coil && Array.isArray(g.coil[id]) ? [clampI(g.coil[id][0], -60, 30, 0), clampI(g.coil[id][1], -60, 30, 0), clampI(g.coil[id][2], 0, 10, 0)] : [0, 0, 0],   // game v9.2 coilovers
       lv: g.lv && g.lv[id] && typeof g.lv[id] === 'object' ? g.lv[id] : undefined } };   // v1.1 (game v10.3) your saved livery
 }
@@ -151,12 +157,12 @@ function lookLine(D) {   // a short description of your set-up, for the car list
   if (look.kit) out.push(D.kit.name + ' kit');
   out.push(w.inches + '" ' + (WNAME[w.style] || w.style));
   if (look.spc[0] || look.spc[1]) out.push('spacers'); if (look.cmb[0] || look.cmb[1]) out.push('camber'); if (look.coil[0] || look.coil[1] || look.coil[2]) out.push('coilovers');
+  if (look.arch) out.push('arches'); if (look.exh) out.push(look.exh === 2 ? 'sports exhaust' : 'race exhaust'); if (look.neon) out.push('neon');
   return out.join(' · ');
 }
 const make = (D) => { const L = lookOf(D); return buildCar(D, L.paint, L.look); };
 let pick = 'truena'; try { const v = localStorage.getItem('pgCar'); if (carList().some((c) => c.id === v)) pick = v; } catch (e) {}
 let CAR = await loadCar(pick);
-$('credit').textContent = 'Model: ' + CAR.credit;
 let car = make(CAR);
 scene.add(car.root);
 const CACHE = { [CAR.id]: CAR };   // car data, loaded once (the car list shows each car's colours)
@@ -174,7 +180,7 @@ async function swapCar(id, force) {
     nc.root.position.copy(old.root.position); nc.root.quaternion.copy(old.root.quaternion); nc.root.scale.copy(old.root.scale);
     scene.remove(old.root); old.root.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
     CAR = D; car = nc; scene.add(car.root); st.paintIdx = -1;   // its own colour; Paint goes round the swatches from there
-    $('credit').textContent = 'Model: ' + CAR.credit; $('carSel').value = id;
+    $('carSel').value = id;
     setHandling(); if (rc.on) rcSound(true); bounce(0.6);
     try { localStorage.setItem('pgCar', id); } catch (e) {}
   } finally { swapping = false; drawPanel(); }
@@ -195,10 +201,13 @@ function bounce(a = 1) { st.bounceT = 0; st.bounceA = a; st.wheelW = Math.max(st
 const upright = (q) => { const e = new THREE.Euler().setFromQuaternion(q, 'YXZ'); return new THREE.Quaternion().setFromEuler(new THREE.Euler(0, e.y, 0, 'YXZ')); };
 const yawOf = (q) => new THREE.Euler().setFromQuaternion(q, 'YXZ').y;
 
+// v1.5 movie mode: no buttons, panel, pointers or room outline until you tap (or press at your left wrist in the headset)
+const MV = makeMovie(renderer.domElement, (on) => { wallLines.material.visible = !on; if (st.held) release(); drawPanel(); });
+
 /* ---------- wrist panel (XR) ---------- */
 // v0.85 two rows: size, lights, paint, drive, exit; then next car (with its name), cones on/off, clear cones
 const PW = 636, PH = 372;
-const PB = [0, 1, 2, 3, 4].map((i) => ({ i, x: 12 + i * 124, y: 56, w: 116 })).concat([{ i: 5, x: 12, y: 164, w: 240 }, { i: 6, x: 260, y: 164, w: 116 }, { i: 7, x: 384, y: 164, w: 116 }]);
+const PB = [0, 1, 2, 3, 4].map((i) => ({ i, x: 12 + i * 124, y: 56, w: 116 })).concat([{ i: 5, x: 12, y: 164, w: 240 }, { i: 6, x: 260, y: 164, w: 116 }, { i: 7, x: 384, y: 164, w: 116 }, { i: 8, x: 508, y: 164, w: 116 }]);
 // v0.95 CARS ☰ opens the car list in place of the panel: five cars a page (▲ ▼), each with its colours and set-up; ✕ Back closes it.
 // Codes: 100 + n for the n-th car on the page, 200 ▲, 201 ▼, 202 back
 const LST = { on: false, page: 0 }, PER = 5;
@@ -210,7 +219,7 @@ const panelIdx = (uv) => { const x = uv.x * PW, y = (1 - uv.y) * PH, inB = (b, h
   if (LST.on) { const b = LBTN.find((b) => inB(b, b.h)) || LROWS.find((b) => inB(b, b.h) && LST.page * PER + b.i - 100 < carList().length); return b ? b.i : -1; }
   const b = PB.find((b) => inB(b, 96)); return b ? b.i : -1; };
 const panel = { hint: '', hover: -1, labels: () => [st.mode === 'mini' || st.mode === 'life' ? ['TOY', '1:18'] : st.xr === 'mr' ? ['TOY', '1:64'] : ['LIFE', 'SIZE'], ['LIGHTS', st.lights ? 'OFF' : 'ON'], ['PAINT'], rc.on ? ['STOP', 'DRIVE'] : ['RC', 'DRIVE'], ['EXIT'],
-  ['CARS ☰', CAR.spec.name], ['CONES', cones.on ? 'ON' : 'OFF'], ['CLEAR', 'ALL']] };
+  ['CARS ☰', CAR.spec.name], ['CONES', cones.on ? 'ON' : 'OFF'], ['CLEAR', 'ALL'], ['🎬', 'MOVIE']] };
 const pc = document.createElement('canvas'); pc.width = PW; pc.height = PH;
 const ptex = new THREE.CanvasTexture(pc);
 const pmesh = new THREE.Mesh(new THREE.PlaneGeometry(0.25, 0.25 * PH / PW), new THREE.MeshBasicMaterial({ map: ptex, transparent: true, depthTest: false }));
@@ -247,6 +256,7 @@ function drawList(g) {
 function drawPanel() {
   const g = pc.getContext('2d'); g.clearRect(0, 0, PW, PH);
   g.fillStyle = 'rgba(16,19,28,.88)'; g.beginPath(); g.roundRect(0, 0, PW, PH, 22); g.fill();
+  if (MV.on) { g.fillStyle = '#f3f1ea'; g.font = '800 30px system-ui'; g.textAlign = 'center'; g.fillText('🎬 MOVIE', PW / 2, 150); g.font = '600 24px system-ui'; g.fillText('To finish: point here, at your', PW / 2, 206); g.fillText('left wrist, and press', PW / 2, 240); g.textAlign = 'left'; ptex.needsUpdate = true; return; }
   if (LST.on) { drawList(g); ptex.needsUpdate = true; return; }
   g.fillStyle = '#e8402f'; g.font = 'italic 900 26px system-ui'; g.fillText('POCKET GARAGE', 18, 36);
   g.fillStyle = '#f3f1ea'; g.globalAlpha = .7; g.font = '600 20px system-ui'; const words = panel.hint.split(' '), lines = ['']; for (const w of words) { const t = (lines[lines.length - 1] + ' ' + w).trim(); if (g.measureText(t).width > PW - 36 && lines.length < 3) lines.push(w); else lines[lines.length - 1] = t; }
@@ -276,6 +286,7 @@ function pressPanel(i) {
   else if (i === 5) return openList(true);
   else if (i === 6) setCones(!cones.on);
   else if (i === 7) { clearCones(); setMsg('Cones and tyre marks cleared.'); }
+  else if (i === 8) return MV.set(true, true);
   else if (i === 4) { const s = renderer.xr.getSession(); if (s) s.end(); }
   drawPanel();
 }
@@ -348,8 +359,10 @@ function grabMatrix(inp, out) {
 const raycaster = new THREE.Raycaster();
 function aim(inp) { inp.ray.updateMatrixWorld(); tmpQ.setFromRotationMatrix(inp.ray.matrixWorld); raycaster.ray.origin.setFromMatrixPosition(inp.ray.matrixWorld); raycaster.ray.direction.set(0, 0, -1).applyQuaternion(tmpQ); return raycaster; }
 
+const wristInp = () => inputs.find((x) => x.src && x.src.handedness === 'left') || inputs.find((x) => x.src);   // the hand that wears the panel
 function onPress(inp, squeeze) {
   audioInit();
+  if (MV.on && !squeeze && st.xr && inp !== wristInp() && aim(inp).intersectObject(pmesh)[0]) return MV.set(false);   // v1.5 movie mode: the hidden panel brings itself back
   if (rc.on) { if (!squeeze && pmesh.visible) { const h = aim(inp).intersectObject(pmesh)[0]; if (h) pressPanel(panelIdx(h.uv)); } return; }   // v0.8 driving: triggers and grips are the pedals
   const m = grabMatrix(inp, new THREE.Matrix4());
   // 1. near the car: grab it
@@ -360,7 +373,7 @@ function onPress(inp, squeeze) {
   if (squeeze) return;
   const ry = aim(inp);
   // 2. the wrist panel
-  if (pmesh.visible) { const h = ry.intersectObject(pmesh)[0]; if (h) return pressPanel(panelIdx(h.uv)); }
+  if (pmesh.visible && !MV.on) { const h = ry.intersectObject(pmesh)[0]; if (h) return pressPanel(panelIdx(h.uv)); }
   // 3. pointing at the car: tap it
   if (!cones.on && ry.intersectObjects(car.pickable, false)[0]) return bounce(1);
   // 4. pointing at a real surface (or the virtual floor): put the car there
@@ -408,7 +421,7 @@ async function startXR(kind) {
     preview.visible = kind === 'vr'; disc.visible = false; plinth.visible = kind === 'vr';
     inputs.forEach((inp) => { inp.cmodel.visible = kind === 'vr'; inp.hmodel.visible = kind === 'vr'; });
     s.addEventListener('end', () => {
-      if (rc.on) rcStop();
+      if (rc.on) rcStop(); MV.set(false);
       st.xr = null; scene.background = BG; preview.visible = true; disc.visible = true; plinth.visible = false; pmesh.visible = false;
       inputs.forEach((inp) => inp.reticle.visible = false);
       car.root.position.set(0, 0, 0); car.root.quaternion.identity(); st.mode = 'life'; st.scale = st.scaleTo = 1; st.phase = 'rest'; st.held = null;
@@ -640,6 +653,7 @@ function rcSound(on) {
   const pan = c.createPanner(); pan.panningModel = 'HRTF'; pan.distanceModel = 'inverse'; pan.rolloffFactor = 1; pan.refDistance = 4 * rc.S + 0.25; pan.connect(c.destination);
   const H = { gears: 5, gearSpan: 1.02, revLimit: 7050, engNote: 3, ...HP };
   const sfx = makeSfx(c, pan, { note: Math.round(H.engNote), tops: gearTops(H), redline: H.revLimit, vol: 0, bangsOn: H.bangs !== 0, bangs: AU.bang ? { up: AU.bang } : null, t0: c.currentTime });
+  sfx.setRace(CAR.id, lookOf(CAR).look.exh || 0);   // v1.5 your exhaust's own voice
   rc.au = { pan, sfx };
 }
 const _ap = new THREE.Vector3(), _aq = new THREE.Quaternion(), _af = new THREE.Vector3(), _au = new THREE.Vector3();
@@ -749,11 +763,13 @@ renderer.setAnimationLoop((t, frame) => {
   const dt = Math.min(0.05, clock.getDelta());
   if (frame && st.needsStart) { st.needsStart = false; firstXRFrame(); }
   if (frame) {
+    pmesh.visible = !!st.xr && (!MV.on || MV.fresh());
+    inputs.forEach((x) => { x.line.visible = !MV.on; x.cmodel.visible = x.hmodel.visible = st.xr === 'vr' && !MV.on; });
     const ref = renderer.xr.getReferenceSpace();
     for (const inp of inputs) {
       inp.hit = null;
       if (inp.hts) { const r = frame.getHitTestResults(inp.hts)[0], pose = r && r.getPose(ref); if (pose) inp.hit = new THREE.Matrix4().fromArray(pose.transform.matrix); }
-      inp.reticle.visible = !!inp.hit && !st.held; if (inp.hit) inp.reticle.matrix.copy(inp.hit);
+      inp.reticle.visible = !!inp.hit && !st.held && !MV.on; if (inp.hit) inp.reticle.matrix.copy(inp.hit);
       // controller buttons: A/X size, B/Y lights
       const gp = inp.src && inp.src.gamepad;
       if (gp) { [4, 5].forEach((b) => { const down = gp.buttons[b] && gp.buttons[b].pressed; if (down && !inp.btn[b]) rcButton(inp, b); inp.btn[b] = down; }); }
@@ -800,7 +816,7 @@ renderer.setAnimationLoop((t, frame) => {
   }
   coneTick(dt); puffTick(dt);
   R.scale.setScalar(st.scale);
-  car.shadow.visible = st.phase === 'rest' || st.phase === 'drive';
+  car.shadow.visible = st.phase === 'rest' || st.phase === 'drive'; if (car.neon) car.neon.visible = car.shadow.visible;
   // suspension bounce and wheel spin
   if (st.bounceT >= 0) {
     st.bounceT += dt; const k = st.bounceT;
@@ -830,11 +846,13 @@ $('bDrive').onclick = () => { audioInit(); rc.on ? rcStop() : rcStart(); };
 $('carSel').onchange = (e) => { swapCar(e.target.value); e.target.blur(); };
 $('bCones').onclick = () => setCones(!cones.on);
 $('bClear').onclick = clearCones;
+$('bMovie').onclick = () => MV.set(true);
+$('bCred').onclick = openCredits;
 // preview: a click (not a drag) on the floor puts a cone there in cones mode
 { let d0 = null; const el = renderer.domElement;
   el.addEventListener('pointerdown', (e) => { d0 = [e.clientX, e.clientY]; });
   el.addEventListener('pointerup', (e) => {
-    if (!d0 || !cones.on || renderer.xr.isPresenting || Math.hypot(e.clientX - d0[0], e.clientY - d0[1]) > 6) return;
+    if (!d0 || !cones.on || MV.on || renderer.xr.isPresenting || Math.hypot(e.clientX - d0[0], e.clientY - d0[1]) > 6) return;
     raycaster.setFromCamera(new THREE.Vector2(e.clientX / innerWidth * 2 - 1, -e.clientY / innerHeight * 2 + 1), camera);
     const pt = raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3()); if (pt) addCone(pt);
   }); }

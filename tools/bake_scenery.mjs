@@ -16,6 +16,9 @@ const TEX_MAX = 2048;   // full size: some tracks paint the whole ground and roa
 let html = fs.readFileSync(path.join(SRC, 'game', 'drift-prototype.html'), 'utf8');
 { const i = html.indexOf('function updateCity'), e = html.indexOf('</script>', i), j = html.slice(0, e).lastIndexOf('})();');
   html = html.slice(0, j) + 'globalThis.__sw = { loadTrack, trackGroup, UI, scene, hemi, sun, adsUpdate, get ADX() { return ADX; }, get STX() { return STX; }, get YKS() { return YKS; }, stadiumOn() { ST_ON = true; } };\n' + html.slice(j); }
+// v1.5 the game splits big meshes into map squares (gfxCut, v12.31) and prints the night's pools of light into the ground (groundLight, v12.6): here the
+// whole meshes and the light sheets themselves are wanted, or everything would go out twice and the lamp light would be lost
+for (const f of ['groundLight', 'gfxCut']) { const h = 'function ' + f + '() {'; if (html.split(h).length !== 2) throw new Error(f + ' not found in the game: check the bake'); html = html.replace(h, h + ' return;'); }
 
 // runs in the page: export the loaded track's scenery inside the board rectangle
 function exportScene({ rect, texMax }) {
@@ -34,12 +37,12 @@ function exportScene({ rect, texMax }) {
     const id = texOut.length; texOut.push({ url: c.toDataURL('image/webp', 0.9), w: c.width, h: c.height, ws: t.wrapS === T.RepeatWrapping ? 1 : t.wrapS === T.MirroredRepeatWrapping ? 2 : 0, wt: t.wrapT === T.RepeatWrapping ? 1 : t.wrapT === T.MirroredRepeatWrapping ? 2 : 0, near: t.magFilter === T.NearestFilter ? 1 : 0, flip: t.flipY ? 1 : 0 });
     texs.set(t.uuid, id); return id;
   }
-  function sigOf(m) {
+  function sigOf(m, pool) {   // pool: a sheet of lamp light just over the ground (the loader lifts it off the road, so it can't flicker)
     const kind = m.isMeshToonMaterial ? 't' : m.isMeshBasicMaterial ? 'b' : 'l', map = texId(m.map);
     const grad = m.gradientMap && m.gradientMap.image && m.gradientMap.image.data ? Array.from(m.gradientMap.image.data) : null;
     const em = m.emissive && (m.emissive.r || m.emissive.g || m.emissive.b) ? m.emissive.getHex() : 0;
     const s = { k: kind, map, tr: m.transparent ? 1 : 0, op: Math.round((m.opacity == null ? 1 : m.opacity) * 100) / 100, side: m.side, at: m.alphaTest || 0, dw: m.depthWrite ? 1 : 0, dt: m.depthTest ? 1 : 0,
-      bl: m.blending, em, ei: em ? Math.round((m.emissiveIntensity || 1) * 100) / 100 : 0, grad, fl: m.flatShading ? 1 : 0, va: m.vertexColors && false ? 1 : 0 }; const an = anim(m); if (an) s.an = an;
+      bl: m.blending, em, ei: em ? Math.round((m.emissiveIntensity || 1) * 100) / 100 : 0, grad, fl: m.flatShading ? 1 : 0, va: m.vertexColors && false ? 1 : 0 }; const an = anim(m); if (an) s.an = an; if (pool) s.pl = 1;
     return [JSON.stringify(s), s];
   }
   const P = [[1, 0, -rect.x0], [-1, 0, rect.x1], [0, 1, -rect.z0], [0, -1, rect.z1]];   // keep a*x + b*z + c >= 0
@@ -82,7 +85,7 @@ function exportScene({ rect, texMax }) {
       for (const [r0, r1, mi] of ranges) {
         const m = mats[mi]; if (!m || m.visible === false || (m.transparent && m.opacity < 0.02)) continue;
         if (m.isShaderMaterial || m.isRawShaderMaterial || m.isPointsMaterial) continue;
-        const [key, s] = sigOf(m); let G = groups.get(key); if (!G) groups.set(key, G = { s, uv: s.map >= 0 || s.an === 'hop', v: [] });
+        const [key, s] = sigOf(m, !!o.userData.pool); let G = groups.get(key); if (!G) groups.set(key, G = { s, uv: s.map >= 0 || s.an === 'hop', v: [] });
         const mc = m.color || new T.Color(1, 1, 1), useVC = !!m.vertexColors && ca, cs = ca && ca.normalized ? 1 / (ca.array instanceof Uint8Array || ca.array instanceof Uint8ClampedArray ? 255 : 65535) : 1;   // v1.3 r128 getX() returns the raw byte of a normalised attribute
         if (m.map) { m.map.updateMatrix(); uvM.copy(m.map.matrix); }
         const vert = (k) => { const i = ix ? ix[k] : k; v.fromBufferAttribute(pa, i).applyMatrix4(mW); n.fromBufferAttribute(na, i).applyMatrix3(nM).normalize();
@@ -97,6 +100,19 @@ function exportScene({ rect, texMax }) {
           for (let j = 1; j + 1 < poly.length; j++) G.v.push(poly[0], poly[j], poly[j + 1]);
         }
       }
+    }
+  });
+  // v1.5 Mountain Pass paints its lamp light into the ground with a shader (poolUv + poolMap, touge_build.js): it goes out as sheets of light on the same triangles
+  S.trackGroup.traverse((o) => { const pu = o.isMesh && o.geometry.attributes.poolUv; if (!pu || !shown(o)) return;
+    const sh = { uniforms: {}, vertexShader: '', fragmentShader: '' }; o.material.onBeforeCompile(sh); const map = sh.uniforms.poolMap && sh.uniforms.poolMap.value; if (!map) return;
+    const [key, s] = sigOf(new T.MeshBasicMaterial({ map, transparent: true, depthWrite: false, blending: T.AdditiveBlending, side: o.material.side }), true);
+    let G = groups.get(key); if (!G) groups.set(key, G = { s, uv: true, v: [] });
+    const im = map.image, px = im.getContext('2d').getImageData(0, 0, im.width, im.height).data, lit = (u, w) => { const x = Math.min(im.width - 1, Math.max(0, Math.floor(u * im.width))), y = Math.floor((((1 - w) % 1 + 1) % 1) * im.height) % im.height, i = (y * im.width + x) * 4; return px[i] + px[i + 1] + px[i + 2] > 4; };
+    const pa = o.geometry.attributes.position, na = o.geometry.attributes.normal, ix = o.geometry.index; nM.getNormalMatrix(o.matrixWorld); const cnt = ix ? ix.count : pa.count;
+    for (let k = 0; k + 2 < cnt; k += 3) {
+      const tri = [0, 1, 2].map((j) => { const i = ix ? ix.getX(k + j) : k + j; v.fromBufferAttribute(pa, i).applyMatrix4(o.matrixWorld); n.fromBufferAttribute(na, i).applyMatrix3(nM).normalize(); return [v.x, v.y, v.z, n.x, n.y, n.z, 1, 1, 1, pu.getX(i), pu.getY(i)]; });
+      const mid = [9, 10].map((j) => (tri[0][j] + tri[1][j] + tri[2][j]) / 3); if (!tri.some((q) => lit(q[9], q[10])) && !lit(mid[0], mid[1])) continue;   // only where there is light
+      const poly = clip(tri); for (let j = 1; j + 1 < poly.length; j++) G.v.push(poly[0], poly[j], poly[j + 1]);
     }
   });
   // encode: positions as normalised Int16 inside the bounds, normals Int8, colours Uint8, uvs Float32; shared vertices indexed
